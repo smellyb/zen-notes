@@ -1,0 +1,5 @@
+{
+  "name": "桌面便签 (ZenNotes)",
+  "description": "轻量桌面便签工具，支持文本便签、待办清单、文字染色与荧光笔标记、多主题、透明度和 JSON 备份导出。",
+  "requestFramePermissions": []
+}

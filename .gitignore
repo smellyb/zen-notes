@@ -1,6 +1,7 @@
-build/
-dist/
-release/
-coverage/
+/target/
+/dist/
+*.exe
+*.pdb
 .DS_Store
 *.log
+.playwright-cli/

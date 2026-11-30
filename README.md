@@ -1,50 +1,60 @@
-# 桌面便签
+# 桌面便签 (ZenNotes) — 纯 Rust 原生 Windows 版
 
-Windows 原生 C# WinForms 桌面便签工具。项目只维护这一套实现，不依赖 Electron、Chromium、Node.js 或 Rust。
+一款面向 Windows 10/11 的极简轻量桌面便签工具，使用纯 Rust 与原生 Win32 API（`windows-sys`）编写，单文件便携运行，零额外运行时依赖。
 
-## 功能
+## 核心特性
 
-- 文本便签和待办清单
-- 选中文字设置字体颜色（预设色 / 自定义颜色），右键正文或点「···」菜单
-- 荧光笔标记选中文字（黄/绿/粉/蓝/橙），`Ctrl + Shift + H` 快速标记/取消
-- 待办事项右键可单独设置整条的文字颜色和荧光标记
-- 无边框独立便签窗口
-- 拖拽移动和边缘缩放
-- 双击标题栏空白处折叠/展开便签
-- 锁定防误触、置顶显示
-- 多种颜色主题和透明度
-- 系统托盘、显示/隐藏全部
-- 全局快捷键：
-  - `Ctrl + Alt + N`：新建长条便签
-  - `Ctrl + Alt + L`：锁定/解锁全部便签
-  - `Ctrl + Alt + H`：显示/隐藏全部便签
-- 开机自启动
-- JSON 数据导出
+- **双形态 × 双模式**：支持**长条便签 / 卡片便签**与**富文本记事 / 待办清单**随时切换，双击标题栏可快速折叠或展开。
+- **结构化富文本标注（Schema v2）**：支持 5 种荧光笔高亮（`Ctrl+Shift+H` 一键开关）与 10 种预设文字色 + 自定义取色器；支持粘贴纯文本防样式污染，切换深浅主题时自动重算对比度。
+- **高效待办清单**：支持右上角 `+` 或末尾快捷行连续回车录入、**双击已有待办文字直接行内编辑**、右键单独配色/荧光高亮，以及标题栏完成进度统计。
+- **防误触保护与窗口控制**：独立锁定/置顶控制、5 档透明度调节、9 套深/浅色主题、右下角 6 点抓手自由拉伸。
+- **现代 Windows 原生体验**：`PerMonitorV2` 多屏高 DPI 自适应、Windows 11 原生 DWM 圆角（Windows 10 自动回退圆角裁剪）、单实例互斥锁、系统托盘与全局快捷键。
+- **高可靠数据持久化**：数据存储在 `%APPDATA%\ZenNotes\notes.json`，采用临时文件刷盘 + Win32 `ReplaceFileW` 原子替换与 `.bak` 备份自恢复机制；支持 JSON 备份导出/导入，并容错迁移旧版 v1 `notes.json`（保留纯文本与待办列表）。
 
-## 构建
+## 快捷键
 
-要求 Windows 已安装 .NET Framework 4.x。项目使用系统自带的 `csc.exe` 编译，不需要安装 Node.js 或 Rust。
+| 快捷键 | 功能 |
+| --- | --- |
+| `Ctrl + Alt + N` | 全局新建长条便签 |
+| `Ctrl + Alt + L` | 全局一键锁定 / 解锁全部便签 |
+| `Ctrl + Alt + H` | 全局显示 / 隐藏全部便签 |
+| `Ctrl + Shift + H` | 文本便签中为选中内容切换荧光高亮 |
 
-在项目根目录执行：
+## 本地编译（Windows）
+
+需要安装 [Rust 工具链](https://rustup.rs/)（推荐 `x86_64-pc-windows-msvc`）：
 
 ```powershell
-.\build-native.ps1
+# 运行单元测试
+cargo test
+
+# 静态检查
+cargo clippy --all-targets
+
+# 编译发布版单文件 EXE（输出位于 target\release\zen-notes.exe）
+cargo build --release
 ```
 
-生成文件：
+也可以直接推送代码到 GitHub，通过 `.github/workflows/build-exe.yml` 在 `windows-latest` 上自动编译并下载 `桌面便签.exe` 构建产物。
+
+## 项目结构
 
 ```text
-ZenNotes-Desktop\桌面便签.exe
+├── Cargo.toml                 # Rust 依赖与体积优化发布配置
+├── build.rs                   # 嵌入应用图标与 PerMonitorV2 / Common Controls v6 清单
+├── app-icon.ico               # 应用与托盘图标
+├── .github/workflows/
+│   └── build-exe.yml          # Windows 自动测试、Clippy 与 EXE 打包流水线
+└── src/
+    ├── main.rs                # 程序入口（Release 隐藏控制台窗口）
+    ├── theme.rs               # 9 套主题、色板与深浅背景对比度计算
+    ├── model.rs               # Schema v2 数据模型、Span 区间引擎与窗口能力状态机
+    ├── storage.rs             # 原子落盘、.bak 容灾恢复与 JSON 导入导出
+    └── win32/
+        ├── mod.rs             # UTF-16 转换、窗口指针与自定义消息定义
+        ├── dpi.rs             # PerMonitorV2 DPI 缩放、字体创建、DWM 圆角与多屏工作区
+        ├── richedit.rs        # Msftedit (RICHEDIT50W) 子类化与无闪烁批量着色
+        ├── system.rs          # 单实例互斥锁、开机自启注册表、安全目录打开与系统对话框
+        ├── sticky_window.rs   # 无边框自绘便签窗口、待办滚动列表与行内编辑
+        └── app.rs             # 隐藏宿主窗口、托盘菜单、全局快捷键与防抖保存调度
 ```
-
-## 运行和数据
-
-直接双击 `ZenNotes-Desktop\桌面便签.exe` 运行。便签数据会实时保存到：
-
-```text
-%APPDATA%\ZenNotes\notes.json
-```
-
-删除全部便签后，空列表会被正常保存，重启不会自动恢复默认便签。首次运行或数据文件损坏时才会创建默认便签。
-
-程序只面向 Windows，实际内存占用会随系统版本、便签数量和便签内容变化。
