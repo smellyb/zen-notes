@@ -1,0 +1,6 @@
+build/
+dist/
+release/
+coverage/
+.DS_Store
+*.log
