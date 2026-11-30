@@ -758,7 +758,7 @@ mod tests {
 
     #[test]
     fn tolerant_parser_filters_nulls_and_migrates_v1_notes() {
-        let v1_json = r#"{
+        let v1_json = r##"{
             "version": 1,
             "runOnStartup": true,
             "notes": [
@@ -777,7 +777,7 @@ mod tests {
                     "opacity": 0.1
                 }
             ]
-        }"#;
+        }"##;
         let container = parse_container_tolerant(v1_json).unwrap();
         assert_eq!(container.version, CURRENT_SCHEMA_VERSION);
         assert_eq!(container.notes.len(), 1);

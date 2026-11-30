@@ -113,7 +113,7 @@ enum HeaderButtonId {
     More,
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Clone, Copy)]
 struct ButtonRect {
     id: HeaderButtonId,
     rect: RECT,
