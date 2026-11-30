@@ -28,8 +28,7 @@ jobs:
         run: cargo clippy --all-targets
 
       - name: Build Release EXE
-        run: cargo build --release --locked 2>$null; if ($LASTEXITCODE -ne 0) { cargo build --release }
-        shell: pwsh
+        run: cargo build --release
 
       - name: Prepare Release Artifact
         shell: pwsh

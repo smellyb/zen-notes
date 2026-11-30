@@ -169,8 +169,8 @@ fn atomic_replace(temp: &Path, target: &Path, backup: Option<&Path>) -> Result<(
             temp_w.as_ptr(),
             backup_ptr,
             REPLACEFILE_IGNORE_MERGE_ERRORS,
-            std::ptr::null(),
-            std::ptr::null(),
+            std::ptr::null_mut::<std::ffi::c_void>(),
+            std::ptr::null_mut::<std::ffi::c_void>(),
         )
     };
     if ok != 0 {
