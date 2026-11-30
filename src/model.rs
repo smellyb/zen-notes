@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use crate::theme::{is_valid_theme_key, Rgb, DARK_THEME_KEYS};
 
 pub const CURRENT_SCHEMA_VERSION: u32 = 2;
+pub const DEFAULT_FONT_SIZE: f32 = 9.5;
 
 static ID_COUNTER: AtomicU64 = AtomicU64::new(1);
 
@@ -125,6 +126,8 @@ pub struct StickyNoteData {
     pub opacity: f64,
     #[serde(default)]
     pub is_collapsed: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub font_size: Option<f32>,
     #[serde(default = "now_millis")]
     pub created_at: i64,
     #[serde(default = "now_millis")]
@@ -258,6 +261,13 @@ pub fn normalize_opacity(value: f64) -> f64 {
     value.clamp(0.5, 1.0)
 }
 
+pub fn normalize_font_size(size: f32) -> f32 {
+    if size.is_nan() || size.is_infinite() {
+        return DEFAULT_FONT_SIZE;
+    }
+    ((size.clamp(7.5, 20.0) * 2.0).round()) / 2.0
+}
+
 pub fn min_dimensions(variant: NoteVariant) -> (i32, i32) {
     match variant {
         NoteVariant::Strip => (380, 160),
@@ -279,6 +289,7 @@ pub fn normalize_note(note: &mut StickyNoteData) {
     note.width = note.width.max(min_w);
     note.height = note.height.max(min_h);
     note.opacity = normalize_opacity(note.opacity);
+    note.font_size = note.font_size.map(normalize_font_size).filter(|&s| (s - DEFAULT_FONT_SIZE).abs() > 0.01);
 
     for todo in &mut note.todos {
         if todo.id.trim().is_empty() {
@@ -359,6 +370,7 @@ pub fn create_default_notes() -> Vec<StickyNoteData> {
             is_pinned: true,
             opacity: 0.90,
             is_collapsed: false,
+            font_size: None,
             created_at: now,
             updated_at: now,
         },
@@ -380,13 +392,14 @@ pub fn create_default_notes() -> Vec<StickyNoteData> {
             is_pinned: false,
             opacity: 0.90,
             is_collapsed: false,
+            font_size: None,
             created_at: now,
             updated_at: now,
         },
         StickyNoteData {
             id: "note_default_3".to_string(),
             title: "灵感备忘条".to_string(),
-            content: "选中文字右键可改色或荧光标记（Ctrl+Shift+H）。\r\n全局快捷键：Ctrl+Alt+N 新建，Ctrl+Alt+L 全锁，Ctrl+Alt+H 显隐全部。".to_string(),
+            content: "选中文字右键可改色或荧光标记（Ctrl+Shift+H），Ctrl+滚轮可缩放字号。\r\n全局快捷键：Ctrl+Alt+N 新建，Ctrl+Alt+L 全锁，Ctrl+Alt+H 显隐全部。".to_string(),
             spans: Vec::new(),
             note_type: NoteType::Text,
             todos: Vec::new(),
@@ -401,6 +414,7 @@ pub fn create_default_notes() -> Vec<StickyNoteData> {
             is_pinned: false,
             opacity: 0.90,
             is_collapsed: false,
+            font_size: None,
             created_at: now,
             updated_at: now,
         },
@@ -455,6 +469,7 @@ pub fn create_new_note(
         is_pinned: true,
         opacity: 0.90,
         is_collapsed: false,
+        font_size: None,
         created_at: now,
         updated_at: now,
     }
@@ -855,5 +870,18 @@ mod tests {
 
         let (ok_x, ok_y) = ensure_header_on_monitors(200, 120, 480, 180, &monitors);
         assert_eq!((ok_x, ok_y), (200, 120));
+    }
+
+    #[test]
+    fn font_size_normalization_clamps_and_rounds_to_half_points() {
+        assert_eq!(normalize_font_size(3.0), 7.5);
+        assert_eq!(normalize_font_size(25.0), 20.0);
+        assert_eq!(normalize_font_size(11.26), 11.5);
+        assert_eq!(normalize_font_size(f32::NAN), DEFAULT_FONT_SIZE);
+
+        let json = r##"{"version": 2, "notes": [{"fontSize": 9.5}, {"fontSize": 13.2}]}"##;
+        let container = parse_container_tolerant(json).unwrap();
+        assert_eq!(container.notes[0].font_size, None);
+        assert_eq!(container.notes[1].font_size, Some(13.0));
     }
 }

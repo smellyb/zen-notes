@@ -6,47 +6,48 @@ use windows_sys::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, POINT, RE
 use windows_sys::Win32::Graphics::Gdi::{
     BeginPaint, BitBlt, ClientToScreen, CreateCompatibleBitmap, CreateCompatibleDC, CreatePen,
     CreateSolidBrush, DeleteDC, DeleteObject, DrawTextW, Ellipse, EndPaint, FillRect,
-    GetStockObject, InvalidateRect, LineTo, MoveToEx, RoundRect, ScreenToClient, SelectObject,
-    SetBkColor, SetBkMode, SetTextColor, DT_CENTER, DT_END_ELLIPSIS, DT_LEFT, DT_NOPREFIX,
-    DT_RIGHT, DT_SINGLELINE, DT_VCENTER, HBRUSH, HDC, HFONT, NULL_BRUSH, PAINTSTRUCT, PS_SOLID,
-    SRCCOPY, TRANSPARENT,
+    GetStockObject, IntersectClipRect, InvalidateRect, LineTo, MoveToEx, RestoreDC, RoundRect,
+    SaveDC, ScreenToClient, SelectObject, SetBkColor, SetBkMode, SetTextColor, DT_CALCRECT,
+    DT_CENTER, DT_END_ELLIPSIS, DT_LEFT, DT_NOPREFIX, DT_RIGHT, DT_SINGLELINE, DT_VCENTER, HBRUSH,
+    HDC, HFONT, NULL_BRUSH, PAINTSTRUCT, PS_SOLID, SRCCOPY, TRANSPARENT,
 };
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     ReleaseCapture, SetFocus, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT, VK_ESCAPE, VK_RETURN,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CallWindowProcW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu,
-    DestroyWindow, GetClientRect, GetCursorPos, GetWindowRect, LoadCursorW, MoveWindow,
+    DestroyWindow, GetClientRect, GetCursorPos, GetWindowRect, KillTimer, LoadCursorW, MoveWindow,
     PostMessageW, RegisterClassExW, SendMessageW, SetCursor, SetForegroundWindow,
-    SetLayeredWindowAttributes, SetWindowPos, ShowWindow, TrackPopupMenuEx, CS_DBLCLKS, CS_HREDRAW,
-    CS_VREDRAW, EN_CHANGE, EN_KILLFOCUS, ES_AUTOHSCROLL, HMENU, HTBOTTOM, HTBOTTOMLEFT,
-    HTBOTTOMRIGHT, HTCAPTION, HTCLIENT, HTLEFT, HTRIGHT, HWND_NOTOPMOST, HWND_TOPMOST, IDC_ARROW,
-    IDC_HAND, IDC_SIZEALL, IDC_SIZENESW, IDC_SIZENS, IDC_SIZENWSE, IDC_SIZEWE, LWA_ALPHA,
-    MF_CHECKED, MF_GRAYED, MF_POPUP, MF_SEPARATOR, MF_STRING, SWP_NOACTIVATE, SWP_NOMOVE,
-    SWP_NOSIZE, SWP_NOZORDER, SW_HIDE, SW_SHOW, SW_SHOWNA, TPM_NONOTIFY, TPM_RETURNCMD,
-    TPM_RIGHTBUTTON, WM_ACTIVATE, WM_CLOSE, WM_COMMAND, WM_CTLCOLOREDIT, WM_DPICHANGED,
-    WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_MOUSEMOVE, WM_MOUSEWHEEL,
-    WM_MOVE, WM_NCDESTROY, WM_NCHITTEST, WM_NCLBUTTONDOWN, WM_PAINT, WM_RBUTTONUP, WM_SETCURSOR,
-    WM_SETFONT, WM_SIZE, WNDCLASSEXW, WNDPROC, WS_CHILD, WS_CLIPCHILDREN, WS_CLIPSIBLINGS,
-    WS_EX_LAYERED, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP, WS_VISIBLE,
+    SetLayeredWindowAttributes, SetTimer, SetWindowPos, ShowWindow, TrackPopupMenuEx, CS_DBLCLKS,
+    CS_HREDRAW, CS_VREDRAW, EN_CHANGE, EN_KILLFOCUS, ES_AUTOHSCROLL, HMENU, HTBOTTOM,
+    HTBOTTOMLEFT, HTBOTTOMRIGHT, HTCAPTION, HTCLIENT, HTLEFT, HTRIGHT, HWND_NOTOPMOST, HWND_TOP,
+    HWND_TOPMOST, IDC_ARROW, IDC_HAND, IDC_SIZEALL, IDC_SIZENESW, IDC_SIZENS, IDC_SIZENWSE,
+    IDC_SIZEWE, LWA_ALPHA, MF_CHECKED, MF_GRAYED, MF_POPUP, MF_SEPARATOR, MF_STRING,
+    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SW_HIDE, SW_SHOW, SW_SHOWNA,
+    TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON, WM_ACTIVATE, WM_CLOSE, WM_COMMAND,
+    WM_CTLCOLOREDIT, WM_DPICHANGED, WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN,
+    WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_MOVE, WM_NCDESTROY, WM_NCHITTEST, WM_NCLBUTTONDOWN, WM_PAINT,
+    WM_RBUTTONUP, WM_SETCURSOR, WM_SETFONT, WM_SIZE, WM_TIMER, WNDCLASSEXW, WNDPROC, WS_CHILD,
+    WS_CLIPCHILDREN, WS_CLIPSIBLINGS, WS_DISABLED, WS_EX_LAYERED, WS_EX_NOACTIVATE,
+    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP, WS_VISIBLE,
 };
 
 use crate::model::{
-    apply_span_edit, min_dimensions, normalize_opacity, now_millis, rebase_spans_after_text_change,
-    selection_has_highlight, todo_stats, NoteType, NoteVariant, SpanEdit, StickyNoteData, TodoItem,
-    WindowCapabilities,
+    apply_span_edit, min_dimensions, normalize_font_size, normalize_opacity, now_millis,
+    rebase_spans_after_text_change, selection_has_highlight, todo_stats, NoteType, NoteVariant,
+    SpanEdit, StickyNoteData, TodoItem, WindowCapabilities, DEFAULT_FONT_SIZE,
 };
 use crate::theme::{
     get_theme, resolve_todo_colors, Rgb, FONT_COLORS, HIGHLIGHT_COLORS, OPACITY_LEVELS, THEMES,
 };
 use crate::win32::dpi::{
-    apply_dwm_rounded_corners, apply_fallback_round_region, create_ui_font, get_window_dpi,
-    scale_px, unscale_px,
+    apply_dwm_border_color, apply_dwm_rounded_corners, apply_fallback_round_region,
+    create_ui_font, enumerate_monitor_work_areas, get_window_dpi, scale_px, unscale_px,
 };
 use crate::win32::richedit::{
     apply_theme_and_spans, create_richedit_control, get_selection, paste_plain_text, read_text,
     select_all, set_richedit_readonly, write_text_and_spans, WM_RICHEDIT_CONTEXT_MENU,
-    WM_RICHEDIT_TOGGLE_HIGHLIGHT,
+    WM_RICHEDIT_TOGGLE_HIGHLIGHT, WM_RICHEDIT_ZOOM, WM_RICHEDIT_ZOOM_RESET,
 };
 use crate::win32::system::{confirm_question, pick_color_dialog};
 use crate::win32::{
@@ -56,11 +57,14 @@ use crate::win32::{
 };
 
 const STICKY_CLASS_NAME: &str = "ZenNotesStickyWindowClass_v2";
+const TOOLTIP_CLASS_NAME: &str = "ZenNotesTooltipClass_v2";
 const WM_MOUSELEAVE_MSG: u32 = 0x02A3;
 const EM_SETCUEBANNER_MSG: u32 = 0x1501;
 
 const CTRL_ID_RICHEDIT: usize = 101;
 const CTRL_ID_INLINE_EDIT: usize = 102;
+const TOOLTIP_TIMER_ID: usize = 201;
+const TOOLTIP_DELAY_MS: u32 = 380;
 
 const WM_INLINE_EDIT_COMMIT: u32 =
     windows_sys::Win32::UI::WindowsAndMessaging::WM_APP + 30;
@@ -73,6 +77,7 @@ const CMD_ADD_TODO: u32 = 1002;
 const CMD_MODE_TEXT: u32 = 1003;
 const CMD_MODE_TODO: u32 = 1004;
 const CMD_DELETE_NOTE: u32 = 1005;
+const CMD_CLEAR_COMPLETED_TODOS: u32 = 1006;
 
 const CMD_HIGHLIGHT_BASE: u32 = 1100;
 const CMD_HIGHLIGHT_CLEAR: u32 = 1150;
@@ -97,6 +102,7 @@ const CMD_TODO_HL_CLEAR: u32 = 2250;
 const CMD_TODO_CLEAR_ALL: u32 = 2260;
 const CMD_TODO_EDIT_TEXT: u32 = 2270;
 const CMD_TODO_DELETE: u32 = 2271;
+const CMD_TODO_CLEAR_COMPLETED: u32 = 2272;
 
 const HEADER_HEIGHT_LOGICAL: i32 = 36;
 const TODO_ROW_HEIGHT_LOGICAL: i32 = 28;
@@ -107,6 +113,7 @@ const CONTENT_PAD_Y_LOGICAL: i32 = 8;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum HeaderButtonId {
     AddTodo,
+    Collapse,
     Variant,
     Lock,
     Pin,
@@ -117,6 +124,15 @@ enum HeaderButtonId {
 struct ButtonRect {
     id: HeaderButtonId,
     rect: RECT,
+}
+
+struct TooltipState {
+    text: String,
+    bg: Rgb,
+    fg: Rgb,
+    border: Rgb,
+    font: HFONT,
+    use_dwm_border: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -182,6 +198,7 @@ pub struct StickyWindowState {
     pub note: StickyNoteData,
     pub dpi: u32,
     pub use_dwm_corners: bool,
+    pub use_dwm_border: bool,
     pub allow_close: bool,
     pub is_syncing_ui: bool,
     pub richedit_hwnd: HWND,
@@ -192,7 +209,10 @@ pub struct StickyWindowState {
     header_buttons: Vec<ButtonRect>,
     hovered_header_btn: Option<HeaderButtonId>,
     hovered_todo_row: Option<usize>,
+    hovered_todo_checkbox: Option<usize>,
     hovered_todo_delete: Option<usize>,
+    tooltip_hwnd: HWND,
+    tooltip_for_btn: Option<HeaderButtonId>,
     tracking_mouse: bool,
     todo_scroll_y: i32,
     last_highlight_hex: String,
@@ -206,6 +226,12 @@ impl StickyWindowState {
                 DeleteObject(self.inline_edit_bg_brush);
             }
             self.inline_edit_bg_brush = ptr::null_mut();
+        }
+        if !self.tooltip_hwnd.is_null() {
+            unsafe {
+                DestroyWindow(self.tooltip_hwnd);
+            }
+            self.tooltip_hwnd = ptr::null_mut();
         }
     }
 
@@ -245,6 +271,26 @@ pub fn register_sticky_window_class(hinstance: HINSTANCE) -> Result<(), String> 
     if atom == 0 {
         return Err("注册便签窗口类失败".to_string());
     }
+
+    let tip_class = to_wide(TOOLTIP_CLASS_NAME);
+    let tip_wc = WNDCLASSEXW {
+        cbSize: size_of::<WNDCLASSEXW>() as u32,
+        style: CS_HREDRAW | CS_VREDRAW,
+        lpfnWndProc: Some(tooltip_wnd_proc),
+        cbClsExtra: 0,
+        cbWndExtra: 0,
+        hInstance: hinstance,
+        hIcon: ptr::null_mut(),
+        hCursor: unsafe { LoadCursorW(ptr::null_mut(), IDC_ARROW) },
+        hbrBackground: ptr::null_mut(),
+        lpszMenuName: ptr::null(),
+        lpszClassName: tip_class.as_ptr(),
+        hIconSm: ptr::null_mut(),
+    };
+    unsafe {
+        RegisterClassExW(&tip_wc);
+    }
+
     Ok(())
 }
 
@@ -296,6 +342,9 @@ pub fn create_sticky_window(
     let phys_w = scale_px(note.width, dpi);
     let phys_h = scale_px(initial_h, dpi);
     let use_dwm_corners = apply_dwm_rounded_corners(hwnd);
+    let initial_theme = get_theme(&note.color);
+    let use_dwm_border =
+        use_dwm_corners && apply_dwm_border_color(hwnd, initial_theme.border.to_colorref());
 
     let richedit_hwnd = create_richedit_control(hwnd, hinstance, CTRL_ID_RICHEDIT);
 
@@ -305,6 +354,7 @@ pub fn create_sticky_window(
         note,
         dpi,
         use_dwm_corners,
+        use_dwm_border,
         allow_close: false,
         is_syncing_ui: true,
         richedit_hwnd,
@@ -315,7 +365,10 @@ pub fn create_sticky_window(
         header_buttons: Vec::new(),
         hovered_header_btn: None,
         hovered_todo_row: None,
+        hovered_todo_checkbox: None,
         hovered_todo_delete: None,
+        tooltip_hwnd: ptr::null_mut(),
+        tooltip_for_btn: None,
         tracking_mouse: false,
         todo_scroll_y: 0,
         last_highlight_hex: HIGHLIGHT_COLORS[0].rgb.to_hex(),
@@ -420,12 +473,29 @@ pub fn commit_active_inline_edit(hwnd: HWND) {
 }
 
 pub fn force_close_window(hwnd: HWND) {
+    hide_header_tooltip(hwnd);
     commit_active_inline_edit(hwnd);
     with_state_mut(hwnd, |st| {
         st.allow_close = true;
     });
     unsafe {
         DestroyWindow(hwnd);
+    }
+}
+
+pub fn bring_window_to_front(hwnd: HWND) {
+    let pinned = with_state(hwnd, |st| st.note.is_pinned).unwrap_or(false);
+    unsafe {
+        ShowWindow(hwnd, SW_SHOWNA);
+        SetWindowPos(
+            hwnd,
+            if pinned { HWND_TOPMOST } else { HWND_TOP },
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+        );
     }
 }
 
@@ -453,10 +523,12 @@ fn sync_window_visuals(hwnd: HWND) {
         let caps = WindowCapabilities::from_note(&st.note);
         let theme = get_theme(&st.note.color);
         let alpha = (normalize_opacity(st.note.opacity) * 255.0).round() as u8;
+        let font_pt = st.note.font_size.unwrap_or(DEFAULT_FONT_SIZE);
         (
             caps,
             theme,
             alpha,
+            font_pt,
             st.note.is_pinned,
             st.note.is_collapsed,
             st.note.note_type,
@@ -472,6 +544,7 @@ fn sync_window_visuals(hwnd: HWND) {
         caps,
         theme,
         alpha,
+        font_pt,
         is_pinned,
         is_collapsed,
         note_type,
@@ -484,6 +557,13 @@ fn sync_window_visuals(hwnd: HWND) {
     else {
         return;
     };
+
+    if use_dwm {
+        let ok = apply_dwm_border_color(hwnd, theme.border.to_colorref());
+        with_state_mut(hwnd, |st| {
+            st.use_dwm_border = ok;
+        });
+    }
 
     unsafe {
         SetLayeredWindowAttributes(hwnd, 0, alpha, LWA_ALPHA);
@@ -504,7 +584,7 @@ fn sync_window_visuals(hwnd: HWND) {
         ShowWindow(richedit, if show_richedit { SW_SHOW } else { SW_HIDE });
     }
     if show_richedit {
-        write_text_and_spans(richedit, &content, &spans, theme);
+        write_text_and_spans(richedit, &content, &spans, theme, font_pt);
     }
 
     layout_children(hwnd, dpi, use_dwm);
@@ -561,17 +641,18 @@ fn compute_header_buttons(note: &StickyNoteData, client_w: i32, dpi: u32) -> Vec
     let header_h = scale_px(HEADER_HEIGHT_LOGICAL, dpi);
     let btn_h = scale_px(24, dpi);
     let top = (header_h - btn_h) / 2;
-    let gap = scale_px(3, dpi);
+    let gap = scale_px(2, dpi);
     let mut right = client_w - scale_px(8, dpi);
 
     let mut items: Vec<(HeaderButtonId, i32)> = vec![
-        (HeaderButtonId::More, scale_px(26, dpi)),
-        (HeaderButtonId::Pin, scale_px(26, dpi)),
-        (HeaderButtonId::Lock, scale_px(26, dpi)),
-        (HeaderButtonId::Variant, scale_px(38, dpi)),
+        (HeaderButtonId::More, scale_px(24, dpi)),
+        (HeaderButtonId::Pin, scale_px(24, dpi)),
+        (HeaderButtonId::Lock, scale_px(24, dpi)),
+        (HeaderButtonId::Variant, scale_px(36, dpi)),
+        (HeaderButtonId::Collapse, scale_px(22, dpi)),
     ];
     if caps.show_add_todo_button {
-        items.push((HeaderButtonId::AddTodo, scale_px(24, dpi)));
+        items.push((HeaderButtonId::AddTodo, scale_px(22, dpi)));
     }
 
     let mut out = Vec::with_capacity(items.len());
@@ -654,7 +735,7 @@ unsafe fn draw_sticky_contents(hdc: HDC, st: &StickyWindowState, w: i32, h: i32)
     FillRect(hdc, &full_rc, bg_brush);
     DeleteObject(bg_brush);
 
-    // 2. Header bar
+    // 2. Header bar + subtle bottom divider when expanded
     let header_brush = CreateSolidBrush(theme.header.to_colorref());
     let header_rc = RECT {
         left: 0,
@@ -664,6 +745,16 @@ unsafe fn draw_sticky_contents(hdc: HDC, st: &StickyWindowState, w: i32, h: i32)
     };
     FillRect(hdc, &header_rc, header_brush);
     DeleteObject(header_brush);
+
+    if !st.note.is_collapsed && h > header_h {
+        let div_rgb = theme.header.blend(theme.border, 0.22);
+        let div_pen = CreatePen(PS_SOLID, 1, div_rgb.to_colorref());
+        let old_p = SelectObject(hdc, div_pen);
+        MoveToEx(hdc, 0, header_h - 1, ptr::null_mut());
+        LineTo(hdc, w, header_h - 1);
+        SelectObject(hdc, old_p);
+        DeleteObject(div_pen);
+    }
 
     SetBkMode(hdc, TRANSPARENT as i32);
 
@@ -678,6 +769,7 @@ unsafe fn draw_sticky_contents(hdc: HDC, st: &StickyWindowState, w: i32, h: i32)
     let old_font = SelectObject(hdc, st.fonts.header_btn);
     for btn in &st.header_buttons {
         let enabled = match btn.id {
+            HeaderButtonId::Collapse => caps.can_collapse,
             HeaderButtonId::Variant => caps.can_toggle_variant,
             HeaderButtonId::More => caps.can_open_menu,
             HeaderButtonId::AddTodo => caps.show_add_todo_button,
@@ -710,6 +802,7 @@ unsafe fn draw_sticky_contents(hdc: HDC, st: &StickyWindowState, w: i32, h: i32)
             theme.text.blend(theme.header, 0.58)
         } else if (btn.id == HeaderButtonId::Lock && st.note.is_locked)
             || (btn.id == HeaderButtonId::Pin && st.note.is_pinned)
+            || (btn.id == HeaderButtonId::Collapse && st.note.is_collapsed)
         {
             theme.accent
         } else {
@@ -719,6 +812,13 @@ unsafe fn draw_sticky_contents(hdc: HDC, st: &StickyWindowState, w: i32, h: i32)
 
         let label = match btn.id {
             HeaderButtonId::AddTodo => "+",
+            HeaderButtonId::Collapse => {
+                if st.note.is_collapsed {
+                    "▸"
+                } else {
+                    "▾"
+                }
+            }
             HeaderButtonId::Variant => match st.note.variant {
                 NoteVariant::Strip => "长条",
                 NoteVariant::Card => "卡片",
@@ -836,22 +936,23 @@ unsafe fn draw_sticky_contents(hdc: HDC, st: &StickyWindowState, w: i32, h: i32)
         DeleteObject(pen);
     }
 
-    // 8. Subtle border
-    let border_w = scale_px(2, dpi).max(1);
-    let border_pen = CreatePen(PS_SOLID, border_w, theme.border.to_colorref());
-    let null_brush = GetStockObject(NULL_BRUSH);
-    let ob = SelectObject(hdc, null_brush);
-    let op = SelectObject(hdc, border_pen);
-    if st.use_dwm_corners {
-        let r = scale_px(10, dpi);
+    // 8. Fallback border for Windows 10 (Windows 11 uses native DWMWA_BORDER_COLOR)
+    if !st.use_dwm_border {
+        let border_w = scale_px(2, dpi).max(1);
+        let border_pen = CreatePen(PS_SOLID, border_w, theme.border.to_colorref());
+        let null_brush = GetStockObject(NULL_BRUSH);
+        let ob = SelectObject(hdc, null_brush);
+        let op = SelectObject(hdc, border_pen);
+        let r = if st.use_dwm_corners {
+            scale_px(10, dpi)
+        } else {
+            scale_px(14, dpi)
+        };
         RoundRect(hdc, 1, 1, w - 1, h - 1, r, r);
-    } else {
-        let r = scale_px(14, dpi);
-        RoundRect(hdc, 1, 1, w - 1, h - 1, r, r);
+        SelectObject(hdc, ob);
+        SelectObject(hdc, op);
+        DeleteObject(border_pen);
     }
-    SelectObject(hdc, ob);
-    SelectObject(hdc, op);
-    DeleteObject(border_pen);
 
     SelectObject(hdc, old_font);
 }
@@ -875,19 +976,26 @@ unsafe fn draw_todo_list(hdc: HDC, st: &StickyWindowState, w: i32, h: i32) {
             right: w - pad_x,
             bottom: body_bottom,
         };
-        let hint = to_wide("点击此处或右上角 + 添加待办任务");
+        let hint = to_wide("点击此处或 + 添加待办 · 双击文字可编辑 · 右键可改色");
         DrawTextW(
             hdc,
             hint.as_ptr(),
             -1,
             &mut empty_rc,
-            DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
+            DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX,
         );
         return;
     }
 
+    let max_scroll = compute_max_todo_scroll(&st.note, h, dpi);
+    let scrollbar_reserve = if max_scroll > 0 { scale_px(8, dpi) } else { 0 };
+    let content_right = w - pad_x - scrollbar_reserve;
     let box_sz = scale_px(14, dpi);
     let del_w = scale_px(22, dpi);
+
+    // Clip todo rows cleanly within the scrollable body viewport
+    let saved_dc = SaveDC(hdc);
+    IntersectClipRect(hdc, 0, body_top, w, body_bottom);
 
     for (idx, item) in st.note.todos.iter().enumerate() {
         let y = body_top + (idx as i32) * row_h - st.todo_scroll_y;
@@ -899,23 +1007,32 @@ unsafe fn draw_todo_list(hdc: HDC, st: &StickyWindowState, w: i32, h: i32) {
         if st.hovered_todo_row == Some(idx) {
             let hover_bg = theme.background.blend(theme.text, 0.06);
             let hb = CreateSolidBrush(hover_bg.to_colorref());
-            let r = RECT {
-                left: pad_x - scale_px(4, dpi),
-                top: y.max(body_top),
-                right: w - pad_x + scale_px(4, dpi),
-                bottom: (y + row_h).min(body_bottom),
-            };
-            FillRect(hdc, &r, hb);
+            let hp = CreatePen(PS_SOLID, 1, hover_bg.to_colorref());
+            let ob = SelectObject(hdc, hb);
+            let op = SelectObject(hdc, hp);
+            let rad = scale_px(5, dpi);
+            RoundRect(
+                hdc,
+                pad_x - scale_px(4, dpi),
+                y + 1,
+                content_right + scale_px(4, dpi),
+                y + row_h - 1,
+                rad,
+                rad,
+            );
+            SelectObject(hdc, ob);
+            SelectObject(hdc, op);
             DeleteObject(hb);
+            DeleteObject(hp);
         }
 
-        // Checkbox square
+        // Checkbox square (accent border on hover)
         let cb_left = pad_x;
         let cb_top = y + (row_h - box_sz) / 2;
         let cb_right = cb_left + box_sz;
         let cb_bottom = cb_top + box_sz;
 
-        let border_col = if item.completed {
+        let border_col = if item.completed || (!st.note.is_locked && st.hovered_todo_checkbox == Some(idx)) {
             theme.accent
         } else {
             theme.sub_text
@@ -952,9 +1069,9 @@ unsafe fn draw_todo_list(hdc: HDC, st: &StickyWindowState, w: i32, h: i32) {
         // Todo text (skip if currently being edited inline)
         let text_left = cb_right + scale_px(8, dpi);
         let text_right = if st.note.is_locked {
-            w - pad_x
+            content_right
         } else {
-            w - pad_x - del_w - scale_px(4, dpi)
+            content_right - del_w - scale_px(4, dpi)
         };
 
         if st.inline_edit_mode != Some(InlineEditMode::EditTodo(idx)) {
@@ -964,17 +1081,6 @@ unsafe fn draw_todo_list(hdc: HDC, st: &StickyWindowState, w: i32, h: i32) {
                 item.highlight.as_deref(),
                 theme,
             );
-            let mut text_rc = RECT {
-                left: text_left,
-                top: y + scale_px(2, dpi),
-                right: text_right.max(text_left + 10),
-                bottom: y + row_h - scale_px(2, dpi),
-            };
-            if let Some(bg) = hl {
-                let hl_brush = CreateSolidBrush(bg.to_colorref());
-                FillRect(hdc, &text_rc, hl_brush);
-                DeleteObject(hl_brush);
-            }
             SelectObject(
                 hdc,
                 if item.completed {
@@ -983,8 +1089,49 @@ unsafe fn draw_todo_list(hdc: HDC, st: &StickyWindowState, w: i32, h: i32) {
                     st.fonts.todo
                 },
             );
-            SetTextColor(hdc, fg.to_colorref());
             let wide = to_wide(&item.text);
+            let max_text_right = text_right.max(text_left + 10);
+
+            if let Some(bg) = hl {
+                // Fit fluorescent marker snugly to actual text width instead of full row width
+                let mut measure_rc = RECT {
+                    left: 0,
+                    top: 0,
+                    right: 0,
+                    bottom: 0,
+                };
+                DrawTextW(
+                    hdc,
+                    wide.as_ptr(),
+                    -1,
+                    &mut measure_rc,
+                    DT_LEFT | DT_SINGLELINE | DT_NOPREFIX | DT_CALCRECT,
+                );
+                let pad_h = scale_px(4, dpi);
+                let text_w = (measure_rc.right - measure_rc.left).max(scale_px(8, dpi));
+                let hl_left = (text_left - pad_h).max(cb_right + scale_px(3, dpi));
+                let hl_right = (text_left + text_w + pad_h).min(max_text_right);
+                let hl_top = y + scale_px(3, dpi);
+                let hl_bottom = y + row_h - scale_px(3, dpi);
+                let hl_brush = CreateSolidBrush(bg.to_colorref());
+                let hl_pen = CreatePen(PS_SOLID, 1, bg.to_colorref());
+                let ob = SelectObject(hdc, hl_brush);
+                let op = SelectObject(hdc, hl_pen);
+                let rad = scale_px(5, dpi);
+                RoundRect(hdc, hl_left, hl_top, hl_right, hl_bottom, rad, rad);
+                SelectObject(hdc, ob);
+                SelectObject(hdc, op);
+                DeleteObject(hl_brush);
+                DeleteObject(hl_pen);
+            }
+
+            let mut text_rc = RECT {
+                left: text_left,
+                top: y + scale_px(2, dpi),
+                right: max_text_right,
+                bottom: y + row_h - scale_px(2, dpi),
+            };
+            SetTextColor(hdc, fg.to_colorref());
             DrawTextW(
                 hdc,
                 wide.as_ptr(),
@@ -1004,9 +1151,9 @@ unsafe fn draw_todo_list(hdc: HDC, st: &StickyWindowState, w: i32, h: i32) {
             SelectObject(hdc, st.fonts.header_btn);
             SetTextColor(hdc, del_col.to_colorref());
             let mut del_rc = RECT {
-                left: w - pad_x - del_w,
+                left: content_right - del_w,
                 top: y,
-                right: w - pad_x,
+                right: content_right,
                 bottom: y + row_h,
             };
             let x_str = to_wide("×");
@@ -1030,7 +1177,7 @@ unsafe fn draw_todo_list(hdc: HDC, st: &StickyWindowState, w: i32, h: i32) {
             let mut add_rc = RECT {
                 left: pad_x,
                 top: y,
-                right: w - pad_x,
+                right: content_right,
                 bottom: y + row_h,
             };
             let label = to_wide("+  添加新待办事项...");
@@ -1042,6 +1189,35 @@ unsafe fn draw_todo_list(hdc: HDC, st: &StickyWindowState, w: i32, h: i32) {
                 DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
             );
         }
+    }
+
+    RestoreDC(hdc, saved_dc);
+
+    // Sleek minimal scrollbar thumb when content exceeds viewport height
+    if max_scroll > 0 {
+        let viewport_h = (body_bottom - body_top).max(1);
+        let total_h = viewport_h + max_scroll;
+        let track_top = body_top + scale_px(2, dpi);
+        let track_bottom = body_bottom - scale_px(6, dpi);
+        let track_h = (track_bottom - track_top).max(12);
+        let thumb_h = ((viewport_h as i64 * track_h as i64 / total_h as i64) as i32)
+            .clamp(scale_px(20, dpi), track_h);
+        let travel = (track_h - thumb_h).max(0);
+        let thumb_y = track_top + ((st.todo_scroll_y as i64 * travel as i64) / max_scroll as i64) as i32;
+        let thumb_w = scale_px(4, dpi).max(3);
+        let thumb_right = w - scale_px(4, dpi);
+        let thumb_left = thumb_right - thumb_w;
+
+        let thumb_col = theme.sub_text.blend(theme.background, 0.48);
+        let tb = CreateSolidBrush(thumb_col.to_colorref());
+        let tp = CreatePen(PS_SOLID, 1, thumb_col.to_colorref());
+        let ob = SelectObject(hdc, tb);
+        let op = SelectObject(hdc, tp);
+        RoundRect(hdc, thumb_left, thumb_y, thumb_right, thumb_y + thumb_h, thumb_w, thumb_w);
+        SelectObject(hdc, ob);
+        SelectObject(hdc, op);
+        DeleteObject(tb);
+        DeleteObject(tp);
     }
 }
 
@@ -1409,12 +1585,99 @@ fn apply_text_format_to_selection(hwnd: HWND, edit: SpanEdit) {
         }
         st.note.spans = apply_span_edit(&st.note.spans, utf16_len, sel_start, sel_end, edit);
         let theme = get_theme(&st.note.color);
-        Some((st.richedit_hwnd, st.note.spans.clone(), theme))
+        let font_pt = st.note.font_size.unwrap_or(DEFAULT_FONT_SIZE);
+        Some((st.richedit_hwnd, st.note.spans.clone(), theme, font_pt))
     })
     .flatten();
 
-    if let Some((richedit, spans, theme)) = updated {
-        apply_theme_and_spans(richedit, &spans, theme);
+    if let Some((richedit, spans, theme, font_pt)) = updated {
+        apply_theme_and_spans(richedit, &spans, theme, font_pt);
+        mark_changed(hwnd);
+    }
+}
+
+fn clear_completed_todos(hwnd: HWND) {
+    commit_active_inline_edit(hwnd);
+    let mut rc: RECT = unsafe { zeroed() };
+    unsafe {
+        GetClientRect(hwnd, &mut rc);
+    }
+    let h = rc.bottom - rc.top;
+    let removed = with_state_mut(hwnd, |st| {
+        let caps = WindowCapabilities::from_note(&st.note);
+        if !caps.can_edit_body || st.note.note_type != NoteType::Todo {
+            return false;
+        }
+        let before = st.note.todos.len();
+        st.note.todos.retain(|t| !t.completed);
+        if st.note.todos.len() != before {
+            let max_scroll = compute_max_todo_scroll(&st.note, h, st.dpi);
+            st.todo_scroll_y = st.todo_scroll_y.clamp(0, max_scroll);
+            st.hovered_todo_row = None;
+            st.hovered_todo_checkbox = None;
+            st.hovered_todo_delete = None;
+            true
+        } else {
+            false
+        }
+    })
+    .unwrap_or(false);
+
+    if removed {
+        mark_changed(hwnd);
+        unsafe {
+            InvalidateRect(hwnd, ptr::null(), 0);
+        }
+    }
+}
+
+fn adjust_font_size(hwnd: HWND, delta_steps: isize) {
+    let updated = with_state_mut(hwnd, |st| {
+        if st.note.note_type != NoteType::Text || st.note.is_collapsed || st.note.is_locked {
+            return None;
+        }
+        let current = st.note.font_size.unwrap_or(DEFAULT_FONT_SIZE);
+        let next = normalize_font_size(current + (delta_steps as f32) * 0.5);
+        if (next - current).abs() < 0.01 {
+            return None;
+        }
+        st.note.font_size = if (next - DEFAULT_FONT_SIZE).abs() < 0.01 {
+            None
+        } else {
+            Some(next)
+        };
+        let theme = get_theme(&st.note.color);
+        Some((st.richedit_hwnd, st.note.spans.clone(), theme, next))
+    })
+    .flatten();
+
+    if let Some((richedit, spans, theme, font_pt)) = updated {
+        apply_theme_and_spans(richedit, &spans, theme, font_pt);
+        mark_changed(hwnd);
+    }
+}
+
+fn reset_font_size(hwnd: HWND) {
+    let updated = with_state_mut(hwnd, |st| {
+        if st.note.note_type != NoteType::Text || st.note.is_collapsed || st.note.is_locked {
+            return None;
+        }
+        if st.note.font_size.is_none() {
+            return None;
+        }
+        st.note.font_size = None;
+        let theme = get_theme(&st.note.color);
+        Some((
+            st.richedit_hwnd,
+            st.note.spans.clone(),
+            theme,
+            DEFAULT_FONT_SIZE,
+        ))
+    })
+    .flatten();
+
+    if let Some((richedit, spans, theme, font_pt)) = updated {
+        apply_theme_and_spans(richedit, &spans, theme, font_pt);
         mark_changed(hwnd);
     }
 }
@@ -1505,6 +1768,7 @@ fn show_more_menu(hwnd: HWND, anchor: POINT) {
         } else {
             (0, 0)
         };
+        let completed_count = st.note.todos.iter().filter(|t| t.completed).count();
         Some((
             st.note.note_type,
             st.note.color.clone(),
@@ -1512,11 +1776,21 @@ fn show_more_menu(hwnd: HWND, anchor: POINT) {
             st.note.title.clone(),
             caps.can_edit_body,
             e > s,
+            completed_count,
         ))
     })
     .flatten();
 
-    let Some((note_type, cur_theme, cur_opacity, title, can_format, has_sel)) = info else {
+    let Some((
+        note_type,
+        cur_theme,
+        cur_opacity,
+        title,
+        can_format,
+        has_sel,
+        completed_count,
+    )) = info
+    else {
         return;
     };
 
@@ -1525,6 +1799,18 @@ fn show_more_menu(hwnd: HWND, anchor: POINT) {
         append_menu_item(menu, CMD_RENAME, "修改便签标题", false, true);
         if note_type == NoteType::Todo {
             append_menu_item(menu, CMD_ADD_TODO, "添加新待办事项", false, true);
+            let clear_label = if completed_count > 0 {
+                format!("清理已完成待办 ({completed_count})")
+            } else {
+                "清理已完成待办".to_string()
+            };
+            append_menu_item(
+                menu,
+                CMD_CLEAR_COMPLETED_TODOS,
+                &clear_label,
+                false,
+                completed_count > 0,
+            );
         }
         AppendMenuW(menu, MF_SEPARATOR, 0, ptr::null());
         append_menu_item(menu, CMD_MODE_TEXT, "纯文本记事模式", note_type == NoteType::Text, true);
@@ -1625,6 +1911,7 @@ fn handle_menu_command(hwnd: HWND, cmd: u32, title: &str) {
     match cmd {
         CMD_RENAME => start_inline_edit(hwnd, InlineEditMode::Title),
         CMD_ADD_TODO => start_inline_edit(hwnd, InlineEditMode::NewTodo),
+        CMD_CLEAR_COMPLETED_TODOS => clear_completed_todos(hwnd),
         CMD_MODE_TEXT => {
             commit_active_inline_edit(hwnd);
             with_state_mut(hwnd, |st| {
@@ -1723,15 +2010,17 @@ fn show_todo_context_menu(hwnd: HWND, todo_idx: usize) {
             return None;
         }
         let item = st.note.todos.get(todo_idx)?;
+        let completed_count = st.note.todos.iter().filter(|t| t.completed).count();
         Some((
             item.color.clone(),
             item.highlight.clone(),
             get_theme(&st.note.color).text,
+            completed_count,
         ))
     })
     .flatten();
 
-    let Some((cur_fg, cur_hl, default_fg)) = info else {
+    let Some((cur_fg, cur_hl, default_fg, completed_count)) = info else {
         return;
     };
 
@@ -1788,6 +2077,18 @@ fn show_todo_context_menu(hwnd: HWND, todo_idx: usize) {
         );
         AppendMenuW(menu, MF_SEPARATOR, 0, ptr::null());
         append_menu_item(menu, CMD_TODO_DELETE, "删除此待办", false, true);
+        let clear_label = if completed_count > 0 {
+            format!("清理已完成待办 ({completed_count})")
+        } else {
+            "清理已完成待办".to_string()
+        };
+        append_menu_item(
+            menu,
+            CMD_TODO_CLEAR_COMPLETED,
+            &clear_label,
+            false,
+            completed_count > 0,
+        );
 
         SetForegroundWindow(hwnd);
         let selected = TrackPopupMenuEx(
@@ -1826,6 +2127,7 @@ fn show_todo_context_menu(hwnd: HWND, todo_idx: usize) {
                 InvalidateRect(hwnd, ptr::null(), 0);
             }
         }
+        CMD_TODO_CLEAR_COMPLETED => clear_completed_todos(hwnd),
         CMD_TODO_FONT_DEFAULT => {
             with_state_mut(hwnd, |st| {
                 if let Some(t) = st.note.todos.get_mut(todo_idx) {
@@ -1911,7 +2213,13 @@ enum TodoHit {
     EmptyArea,
 }
 
-fn hit_test_todo(st: &StickyWindowState, x: i32, y: i32, client_w: i32) -> Option<TodoHit> {
+fn hit_test_todo(
+    st: &StickyWindowState,
+    x: i32,
+    y: i32,
+    client_w: i32,
+    client_h: i32,
+) -> Option<TodoHit> {
     if st.note.is_collapsed || st.note.note_type != NoteType::Todo {
         return None;
     }
@@ -1920,20 +2228,25 @@ fn hit_test_todo(st: &StickyWindowState, x: i32, y: i32, client_w: i32) -> Optio
     let pad_x = scale_px(CONTENT_PAD_X_LOGICAL, dpi);
     let pad_top = scale_px(CONTENT_PAD_Y_LOGICAL, dpi);
     let body_top = header_h + pad_top;
-    if y < body_top {
+    let body_bottom = (client_h - scale_px(6, dpi)).max(body_top);
+    if y < body_top || y > body_bottom {
         return None;
     }
     if st.note.todos.is_empty() {
         return Some(TodoHit::EmptyArea);
     }
+    let max_scroll = compute_max_todo_scroll(&st.note, client_h, dpi);
+    let scrollbar_reserve = if max_scroll > 0 { scale_px(8, dpi) } else { 0 };
+    let content_right = client_w - pad_x - scrollbar_reserve;
+
     let row_h = scale_px(TODO_ROW_HEIGHT_LOGICAL, dpi);
     let row_idx = ((y - body_top + st.todo_scroll_y) / row_h) as usize;
     if row_idx < st.note.todos.len() {
         let cb_right = pad_x + scale_px(18, dpi);
-        let del_left = client_w - pad_x - scale_px(24, dpi);
+        let del_left = content_right - scale_px(24, dpi);
         if x >= pad_x - 2 && x <= cb_right {
             Some(TodoHit::Checkbox(row_idx))
-        } else if !st.note.is_locked && x >= del_left && x <= client_w - pad_x + 2 {
+        } else if !st.note.is_locked && x >= del_left && x <= content_right + 2 {
             Some(TodoHit::Delete(row_idx))
         } else {
             Some(TodoHit::Text(row_idx))
@@ -1943,6 +2256,288 @@ fn hit_test_todo(st: &StickyWindowState, x: i32, y: i32, client_w: i32) -> Optio
     } else {
         Some(TodoHit::EmptyArea)
     }
+}
+
+fn header_button_tooltip_text(note: &StickyNoteData, btn: HeaderButtonId) -> &'static str {
+    let caps = WindowCapabilities::from_note(note);
+    match btn {
+        HeaderButtonId::AddTodo => "添加新待办事项",
+        HeaderButtonId::Collapse => {
+            if !caps.can_collapse {
+                "便签已锁定 · 先点击「锁」解锁"
+            } else if note.is_collapsed {
+                "展开便签内容"
+            } else {
+                "收起为标题条"
+            }
+        }
+        HeaderButtonId::Variant => {
+            if note.is_locked {
+                "便签已锁定 · 先点击「锁」解锁"
+            } else if note.is_collapsed {
+                "请先展开便签再切换形态"
+            } else {
+                match note.variant {
+                    NoteVariant::Strip => "长条模式 · 点击切换为卡片",
+                    NoteVariant::Card => "卡片模式 · 点击切换为长条",
+                }
+            }
+        }
+        HeaderButtonId::Lock => {
+            if note.is_locked {
+                "已锁定防误触 · 点击解锁"
+            } else {
+                "已解锁 · 点击锁定防误触"
+            }
+        }
+        HeaderButtonId::Pin => {
+            if note.is_pinned {
+                "已置顶 · 点击取消置顶"
+            } else {
+                "未置顶 · 点击置顶显示"
+            }
+        }
+        HeaderButtonId::More => {
+            if !caps.can_open_menu {
+                "便签已锁定 · 先点击「锁」解锁"
+            } else {
+                "更多选项（主题 / 透明度 / 模式）"
+            }
+        }
+    }
+}
+
+fn hide_header_tooltip(hwnd: HWND) {
+    unsafe {
+        KillTimer(hwnd, TOOLTIP_TIMER_ID);
+    }
+    let tip = with_state_mut(hwnd, |st| {
+        st.tooltip_for_btn = None;
+        let h = st.tooltip_hwnd;
+        st.tooltip_hwnd = ptr::null_mut();
+        h
+    })
+    .unwrap_or(ptr::null_mut());
+
+    if !tip.is_null() {
+        unsafe {
+            DestroyWindow(tip);
+        }
+    }
+}
+
+fn show_header_tooltip(hwnd: HWND, btn: HeaderButtonId) {
+    let already_open = with_state(hwnd, |st| {
+        st.tooltip_for_btn == Some(btn) && !st.tooltip_hwnd.is_null()
+    })
+    .unwrap_or(false);
+    if already_open {
+        return;
+    }
+
+    hide_header_tooltip(hwnd);
+
+    let setup = with_state(hwnd, |st| {
+        let btn_rect = st.header_buttons.iter().find(|b| b.id == btn)?.rect;
+        let theme = get_theme(&st.note.color);
+        let text = header_button_tooltip_text(&st.note, btn).to_string();
+        Some((
+            st.hinstance,
+            st.dpi,
+            btn_rect,
+            text,
+            theme.header.blend(theme.background, 0.25),
+            theme.text,
+            theme.border,
+        ))
+    })
+    .flatten();
+
+    let Some((hinstance, dpi, btn_rect, text, bg, fg, border)) = setup else {
+        return;
+    };
+
+    let font = create_ui_font(8.5, false, false, dpi);
+    let (tip_w, tip_h) = unsafe {
+        let hdc = CreateCompatibleDC(ptr::null_mut());
+        let old = SelectObject(hdc, font);
+        let mut calc = RECT {
+            left: 0,
+            top: 0,
+            right: 0,
+            bottom: 0,
+        };
+        let wtxt = to_wide(&text);
+        DrawTextW(
+            hdc,
+            wtxt.as_ptr(),
+            -1,
+            &mut calc,
+            DT_CALCRECT | DT_SINGLELINE | DT_NOPREFIX,
+        );
+        SelectObject(hdc, old);
+        DeleteDC(hdc);
+        let pad_x = scale_px(10, dpi);
+        let pad_y = scale_px(5, dpi);
+        (
+            (calc.right - calc.left).max(20) + pad_x * 2,
+            (calc.bottom - calc.top).max(14) + pad_y * 2,
+        )
+    };
+
+    let mut anchor_pt = POINT {
+        x: (btn_rect.left + btn_rect.right) / 2,
+        y: btn_rect.bottom + scale_px(6, dpi),
+    };
+    unsafe {
+        ClientToScreen(hwnd, &mut anchor_pt);
+    }
+
+    let mut tx = anchor_pt.x - tip_w / 2;
+    let mut ty = anchor_pt.y;
+
+    let monitors = enumerate_monitor_work_areas();
+    let work = monitors
+        .iter()
+        .copied()
+        .find(|r| {
+            anchor_pt.x >= r.left
+                && anchor_pt.x <= r.right
+                && anchor_pt.y >= r.top
+                && anchor_pt.y <= r.bottom
+        })
+        .or_else(|| monitors.first().copied());
+
+    if let Some(wa) = work {
+        let margin = scale_px(4, dpi);
+        if tx + tip_w > wa.right - margin {
+            tx = wa.right - margin - tip_w;
+        }
+        if tx < wa.left + margin {
+            tx = wa.left + margin;
+        }
+        if ty + tip_h > wa.bottom - margin {
+            let mut top_pt = POINT {
+                x: anchor_pt.x,
+                y: btn_rect.top - scale_px(6, dpi),
+            };
+            unsafe {
+                ClientToScreen(hwnd, &mut top_pt);
+            }
+            ty = (top_pt.y - tip_h).max(wa.top + margin);
+        }
+    }
+
+    let class_w = to_wide(TOOLTIP_CLASS_NAME);
+    let empty_w = to_wide("");
+    let tip_hwnd = unsafe {
+        CreateWindowExW(
+            WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+            class_w.as_ptr(),
+            empty_w.as_ptr(),
+            WS_POPUP | WS_DISABLED,
+            tx,
+            ty,
+            tip_w,
+            tip_h,
+            hwnd,
+            ptr::null_mut(),
+            hinstance,
+            ptr::null(),
+        )
+    };
+
+    if tip_hwnd.is_null() {
+        unsafe {
+            DeleteObject(font);
+        }
+        return;
+    }
+
+    let use_dwm_border = apply_dwm_border_color(tip_hwnd, border.to_colorref());
+    let _ = apply_dwm_rounded_corners(tip_hwnd);
+
+    let tip_state = Box::new(TooltipState {
+        text,
+        bg,
+        fg,
+        border,
+        font,
+        use_dwm_border,
+    });
+
+    unsafe {
+        set_window_user_data(tip_hwnd, Box::into_raw(tip_state) as isize);
+        ShowWindow(tip_hwnd, SW_SHOWNA);
+    }
+
+    with_state_mut(hwnd, |st| {
+        st.tooltip_hwnd = tip_hwnd;
+        st.tooltip_for_btn = Some(btn);
+    });
+}
+
+unsafe extern "system" fn tooltip_wnd_proc(
+    hwnd: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    match msg {
+        WM_ERASEBKGND => return 1,
+        WM_PAINT => {
+            let mut ps: PAINTSTRUCT = zeroed();
+            let hdc = BeginPaint(hwnd, &mut ps);
+            let ptr = get_window_user_data(hwnd) as *const TooltipState;
+            if !ptr.is_null() {
+                let st = &*ptr;
+                let mut rc: RECT = zeroed();
+                GetClientRect(hwnd, &mut rc);
+
+                let bg_brush = CreateSolidBrush(st.bg.to_colorref());
+                FillRect(hdc, &rc, bg_brush);
+                DeleteObject(bg_brush);
+
+                if !st.use_dwm_border {
+                    let pen = CreatePen(PS_SOLID, 1, st.border.to_colorref());
+                    let old_pen = SelectObject(hdc, pen);
+                    let old_brush = SelectObject(hdc, GetStockObject(NULL_BRUSH));
+                    RoundRect(hdc, 0, 0, rc.right, rc.bottom, 6, 6);
+                    SelectObject(hdc, old_brush);
+                    SelectObject(hdc, old_pen);
+                    DeleteObject(pen);
+                }
+
+                SetBkMode(hdc, TRANSPARENT as i32);
+                SetTextColor(hdc, st.fg.to_colorref());
+                let old_font = SelectObject(hdc, st.font);
+                let wtxt = to_wide(&st.text);
+                DrawTextW(
+                    hdc,
+                    wtxt.as_ptr(),
+                    -1,
+                    &mut rc,
+                    DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
+                );
+                SelectObject(hdc, old_font);
+            }
+            EndPaint(hwnd, &ps);
+            return 0;
+        }
+        WM_NCDESTROY => {
+            let ptr = get_window_user_data(hwnd) as *mut TooltipState;
+            if !ptr.is_null() {
+                set_window_user_data(hwnd, 0);
+                let st = Box::from_raw(ptr);
+                if !st.font.is_null() {
+                    DeleteObject(st.font);
+                }
+            }
+            return 0;
+        }
+        _ => {}
+    }
+    DefWindowProcW(hwnd, msg, wparam, lparam)
 }
 
 fn handle_nchittest(hwnd: HWND, lparam: LPARAM) -> isize {
@@ -2045,7 +2640,7 @@ unsafe extern "system" fn sticky_wnd_proc(
                             IDC_ARROW
                         }
                     } else if matches!(
-                        hit_test_todo(st, pt.x, pt.y, rc.right - rc.left),
+                        hit_test_todo(st, pt.x, pt.y, rc.right - rc.left, rc.bottom - rc.top),
                         Some(TodoHit::Checkbox(_))
                             | Some(TodoHit::Delete(_))
                             | Some(TodoHit::AddRow)
@@ -2070,8 +2665,9 @@ unsafe extern "system" fn sticky_wnd_proc(
             let mut rc: RECT = zeroed();
             GetClientRect(hwnd, &mut rc);
             let w = rc.right - rc.left;
+            let h = rc.bottom - rc.top;
 
-            let need_repaint = with_state_mut(hwnd, |st| {
+            let move_res = with_state_mut(hwnd, |st| {
                 if !st.tracking_mouse {
                     let mut tme = TRACKMOUSEEVENT {
                         cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
@@ -2085,6 +2681,7 @@ unsafe extern "system" fn sticky_wnd_proc(
 
                 let prev_btn = st.hovered_header_btn;
                 let prev_row = st.hovered_todo_row;
+                let prev_cb = st.hovered_todo_checkbox;
                 let prev_del = st.hovered_todo_delete;
 
                 st.hovered_header_btn = st
@@ -2093,41 +2690,70 @@ unsafe extern "system" fn sticky_wnd_proc(
                     .find(|b| pt_in_rect(b.rect, x, y))
                     .map(|b| b.id);
 
-                match hit_test_todo(st, x, y, w) {
-                    Some(TodoHit::Checkbox(i)) | Some(TodoHit::Text(i)) => {
+                match hit_test_todo(st, x, y, w, h) {
+                    Some(TodoHit::Checkbox(i)) => {
                         st.hovered_todo_row = Some(i);
+                        st.hovered_todo_checkbox = Some(i);
+                        st.hovered_todo_delete = None;
+                    }
+                    Some(TodoHit::Text(i)) => {
+                        st.hovered_todo_row = Some(i);
+                        st.hovered_todo_checkbox = None;
                         st.hovered_todo_delete = None;
                     }
                     Some(TodoHit::Delete(i)) => {
                         st.hovered_todo_row = Some(i);
+                        st.hovered_todo_checkbox = None;
                         st.hovered_todo_delete = Some(i);
                     }
                     _ => {
                         st.hovered_todo_row = None;
+                        st.hovered_todo_checkbox = None;
                         st.hovered_todo_delete = None;
                     }
                 }
 
-                prev_btn != st.hovered_header_btn
+                let btn_changed = prev_btn != st.hovered_header_btn;
+                let need_repaint = btn_changed
                     || prev_row != st.hovered_todo_row
-                    || prev_del != st.hovered_todo_delete
-            })
-            .unwrap_or(false);
+                    || prev_cb != st.hovered_todo_checkbox
+                    || prev_del != st.hovered_todo_delete;
+                (need_repaint, btn_changed, st.hovered_header_btn)
+            });
 
-            if need_repaint {
-                InvalidateRect(hwnd, ptr::null(), 0);
+            if let Some((need_repaint, btn_changed, new_btn)) = move_res {
+                if btn_changed {
+                    hide_header_tooltip(hwnd);
+                    if new_btn.is_some() {
+                        SetTimer(hwnd, TOOLTIP_TIMER_ID, TOOLTIP_DELAY_MS, None);
+                    }
+                }
+                if need_repaint {
+                    InvalidateRect(hwnd, ptr::null(), 0);
+                }
             }
             return 0;
         }
         WM_MOUSELEAVE_MSG => {
+            hide_header_tooltip(hwnd);
             with_state_mut(hwnd, |st| {
                 st.tracking_mouse = false;
                 st.hovered_header_btn = None;
                 st.hovered_todo_row = None;
+                st.hovered_todo_checkbox = None;
                 st.hovered_todo_delete = None;
             });
             InvalidateRect(hwnd, ptr::null(), 0);
             return 0;
+        }
+        WM_TIMER => {
+            if wparam == TOOLTIP_TIMER_ID {
+                KillTimer(hwnd, TOOLTIP_TIMER_ID);
+                if let Some(Some(btn)) = with_state(hwnd, |st| st.hovered_header_btn) {
+                    show_header_tooltip(hwnd, btn);
+                }
+                return 0;
+            }
         }
         WM_MOUSEWHEEL => {
             let delta = get_wheel_delta_wparam(wparam) as i32;
@@ -2151,11 +2777,13 @@ unsafe extern "system" fn sticky_wnd_proc(
             return 0;
         }
         WM_LBUTTONDOWN => {
+            hide_header_tooltip(hwnd);
             let x = get_x_lparam(lparam);
             let y = get_y_lparam(lparam);
             let mut rc: RECT = zeroed();
             GetClientRect(hwnd, &mut rc);
             let w = rc.right - rc.left;
+            let h = rc.bottom - rc.top;
 
             let hit = with_state(hwnd, |st| {
                 let header_h = scale_px(HEADER_HEIGHT_LOGICAL, st.dpi);
@@ -2166,13 +2794,14 @@ unsafe extern "system" fn sticky_wnd_proc(
                     }
                     return (None, None, caps, None);
                 }
-                (None, hit_test_todo(st, x, y, w), caps, None)
+                (None, hit_test_todo(st, x, y, w, h), caps, None)
             });
 
             if let Some((btn_opt, todo_opt, caps, btn_rect)) = hit {
                 if let Some(btn) = btn_opt {
                     match btn {
                         HeaderButtonId::AddTodo => start_inline_edit(hwnd, InlineEditMode::NewTodo),
+                        HeaderButtonId::Collapse => toggle_collapse(hwnd),
                         HeaderButtonId::Variant => toggle_variant(hwnd),
                         HeaderButtonId::Lock => toggle_lock(hwnd),
                         HeaderButtonId::Pin => toggle_pin(hwnd),
@@ -2203,7 +2832,6 @@ unsafe extern "system" fn sticky_wnd_proc(
                                 InvalidateRect(hwnd, ptr::null(), 0);
                             }
                             TodoHit::Delete(idx) => {
-                                let h = rc.bottom - rc.top;
                                 with_state_mut(hwnd, |st| {
                                     if idx < st.note.todos.len() {
                                         st.note.todos.remove(idx);
@@ -2233,15 +2861,16 @@ unsafe extern "system" fn sticky_wnd_proc(
             return 0;
         }
         WM_LBUTTONDBLCLK => {
+            hide_header_tooltip(hwnd);
             let x = get_x_lparam(lparam);
             let y = get_y_lparam(lparam);
             let mut rc: RECT = zeroed();
             GetClientRect(hwnd, &mut rc);
             let w = rc.right - rc.left;
+            let h = rc.bottom - rc.top;
 
             enum DblAction {
                 EditTitle,
-                ToggleCollapse,
                 EditTodo(usize),
                 AddTodo,
                 None,
@@ -2258,16 +2887,13 @@ unsafe extern "system" fn sticky_wnd_proc(
                     {
                         return DblAction::None;
                     }
-                    let title_zone_right = (w / 2).max(scale_px(120, st.dpi));
-                    if x <= title_zone_right && caps.can_edit_title {
+                    if caps.can_edit_title {
                         DblAction::EditTitle
-                    } else if caps.can_collapse {
-                        DblAction::ToggleCollapse
                     } else {
                         DblAction::None
                     }
                 } else if caps.can_edit_body {
-                    match hit_test_todo(st, x, y, w) {
+                    match hit_test_todo(st, x, y, w, h) {
                         Some(TodoHit::Text(idx)) => DblAction::EditTodo(idx),
                         Some(TodoHit::EmptyArea) | Some(TodoHit::AddRow) => DblAction::AddTodo,
                         _ => DblAction::None,
@@ -2280,7 +2906,6 @@ unsafe extern "system" fn sticky_wnd_proc(
 
             match action {
                 DblAction::EditTitle => start_inline_edit(hwnd, InlineEditMode::Title),
-                DblAction::ToggleCollapse => toggle_collapse(hwnd),
                 DblAction::EditTodo(idx) => start_inline_edit(hwnd, InlineEditMode::EditTodo(idx)),
                 DblAction::AddTodo => start_inline_edit(hwnd, InlineEditMode::NewTodo),
                 DblAction::None => {}
@@ -2288,12 +2913,14 @@ unsafe extern "system" fn sticky_wnd_proc(
             return 0;
         }
         WM_RBUTTONUP => {
+            hide_header_tooltip(hwnd);
             let x = get_x_lparam(lparam);
             let y = get_y_lparam(lparam);
             let mut rc: RECT = zeroed();
             GetClientRect(hwnd, &mut rc);
             let w = rc.right - rc.left;
-            let hit = with_state(hwnd, |st| hit_test_todo(st, x, y, w)).flatten();
+            let h = rc.bottom - rc.top;
+            let hit = with_state(hwnd, |st| hit_test_todo(st, x, y, w, h)).flatten();
             if let Some(TodoHit::Checkbox(idx) | TodoHit::Text(idx) | TodoHit::Delete(idx)) = hit {
                 show_todo_context_menu(hwnd, idx);
             }
@@ -2305,6 +2932,14 @@ unsafe extern "system" fn sticky_wnd_proc(
         }
         WM_RICHEDIT_CONTEXT_MENU => {
             show_richedit_context_menu(hwnd);
+            return 0;
+        }
+        WM_RICHEDIT_ZOOM => {
+            adjust_font_size(hwnd, lparam);
+            return 0;
+        }
+        WM_RICHEDIT_ZOOM_RESET => {
+            reset_font_size(hwnd);
             return 0;
         }
         WM_INLINE_EDIT_COMMIT => {
@@ -2439,6 +3074,7 @@ unsafe extern "system" fn sticky_wnd_proc(
             }
         }
         WM_NCDESTROY => {
+            KillTimer(hwnd, TOOLTIP_TIMER_ID);
             let ptr = get_window_user_data(hwnd) as *mut RefCell<StickyWindowState>;
             if !ptr.is_null() {
                 set_window_user_data(hwnd, 0);

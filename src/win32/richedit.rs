@@ -12,14 +12,15 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CallWindowProcW, CreateWindowExW, SendMessageW, ES_AUTOVSCROLL, ES_MULTILINE, ES_NOHIDESEL,
-    ES_WANTRETURN, WM_KEYDOWN, WM_PASTE, WM_RBUTTONUP, WM_SETREDRAW, WNDPROC, WS_CHILD, WS_VISIBLE,
+    ES_WANTRETURN, WM_KEYDOWN, WM_MOUSEWHEEL, WM_PASTE, WM_RBUTTONUP, WM_SETREDRAW, WNDPROC,
+    WS_CHILD, WS_VISIBLE,
 };
 
-use crate::model::TextSpan;
+use crate::model::{normalize_font_size, TextSpan};
 use crate::theme::{resolve_span_colors, NoteTheme};
 use crate::win32::{
-    get_window_text, get_window_user_data, set_window_proc, set_window_text, set_window_user_data,
-    to_wide,
+    get_wheel_delta_wparam, get_window_text, get_window_user_data, set_window_proc,
+    set_window_text, set_window_user_data, to_wide,
 };
 
 pub const EM_EXGETSEL: u32 = 0x0400 + 52;
@@ -47,6 +48,10 @@ pub const WM_RICHEDIT_TOGGLE_HIGHLIGHT: u32 =
     windows_sys::Win32::UI::WindowsAndMessaging::WM_APP + 20;
 pub const WM_RICHEDIT_CONTEXT_MENU: u32 =
     windows_sys::Win32::UI::WindowsAndMessaging::WM_APP + 21;
+pub const WM_RICHEDIT_ZOOM: u32 =
+    windows_sys::Win32::UI::WindowsAndMessaging::WM_APP + 22;
+pub const WM_RICHEDIT_ZOOM_RESET: u32 =
+    windows_sys::Win32::UI::WindowsAndMessaging::WM_APP + 23;
 
 /// Exact Win32 `CHARRANGE` ABI.
 #[repr(C)]
@@ -202,7 +207,13 @@ pub fn read_text(hwnd: HWND) -> String {
     get_window_text(hwnd)
 }
 
-pub fn write_text_and_spans(hwnd: HWND, text: &str, spans: &[TextSpan], theme: &NoteTheme) {
+pub fn write_text_and_spans(
+    hwnd: HWND,
+    text: &str,
+    spans: &[TextSpan],
+    theme: &NoteTheme,
+    font_size_pt: f32,
+) {
     if hwnd.is_null() {
         return;
     }
@@ -210,7 +221,7 @@ pub fn write_text_and_spans(hwnd: HWND, text: &str, spans: &[TextSpan], theme: &
         SendMessageW(hwnd, WM_SETREDRAW, 0, 0);
     }
     set_window_text(hwnd, text);
-    apply_theme_and_spans(hwnd, spans, theme);
+    apply_theme_and_spans(hwnd, spans, theme, font_size_pt);
     unsafe {
         SendMessageW(hwnd, WM_SETREDRAW, 1, 0);
         windows_sys::Win32::Graphics::Gdi::InvalidateRect(hwnd, ptr::null(), 1);
@@ -219,12 +230,18 @@ pub fn write_text_and_spans(hwnd: HWND, text: &str, spans: &[TextSpan], theme: &
 
 /// Applies base theme background, font, and batch-applies all structured `TextSpan`s
 /// with WM_SETREDRAW suppressed so large documents update instantaneously without flicker.
-pub fn apply_theme_and_spans(hwnd: HWND, spans: &[TextSpan], theme: &NoteTheme) {
+pub fn apply_theme_and_spans(
+    hwnd: HWND,
+    spans: &[TextSpan],
+    theme: &NoteTheme,
+    font_size_pt: f32,
+) {
     if hwnd.is_null() {
         return;
     }
 
     let (saved_start, saved_end) = get_selection(hwnd);
+    let twips = (normalize_font_size(font_size_pt) * 20.0).round() as i32;
 
     unsafe {
         SendMessageW(hwnd, WM_SETREDRAW, 0, 0);
@@ -234,10 +251,16 @@ pub fn apply_theme_and_spans(hwnd: HWND, spans: &[TextSpan], theme: &NoteTheme) 
         let mut base_cf = CharFormat2W::default();
         base_cf.base.dw_mask = CFM_COLOR | CFM_BACKCOLOR | CFM_SIZE | CFM_FACE;
         base_cf.base.dw_effects = 0;
-        base_cf.base.y_height = 190; // 9.5pt in twips (1pt = 20 twips)
+        base_cf.base.y_height = twips;
         base_cf.base.cr_text_color = theme.text.to_colorref();
         base_cf.cr_back_color = theme.background.to_colorref();
         crate::win32::copy_wide_into("Microsoft YaHei UI", &mut base_cf.base.sz_face_name);
+        SendMessageW(
+            hwnd,
+            EM_SETCHARFORMAT,
+            0, // SCF_DEFAULT: ensures empty notes immediately use the updated font size
+            &base_cf as *const CharFormat2W as isize,
+        );
         SendMessageW(
             hwnd,
             EM_SETCHARFORMAT,
@@ -354,6 +377,21 @@ unsafe extern "system" fn richedit_subclass_proc(
             }
             if ctrl && shift && !alt && vk == b'H' as u16 {
                 SendMessageW(parent, WM_RICHEDIT_TOGGLE_HIGHLIGHT, 0, 0);
+                return 0;
+            }
+            if ctrl && !alt && !shift && (vk == b'0' as u16 || vk == 0x60) {
+                SendMessageW(parent, WM_RICHEDIT_ZOOM_RESET, 0, 0);
+                return 0;
+            }
+        }
+        WM_MOUSEWHEEL => {
+            let ctrl = (GetKeyState(VK_CONTROL as i32) as u16 & 0x8000) != 0;
+            if ctrl {
+                let delta = get_wheel_delta_wparam(wparam);
+                if delta != 0 {
+                    let dir = if delta > 0 { 1isize } else { -1isize };
+                    SendMessageW(parent, WM_RICHEDIT_ZOOM, 0, dir);
+                }
                 return 0;
             }
         }

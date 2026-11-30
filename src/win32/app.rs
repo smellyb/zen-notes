@@ -17,8 +17,8 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     RegisterClassExW, SetForegroundWindow, SetTimer, ShowWindow, TrackPopupMenuEx,
     TranslateMessage, HICON, IDI_APPLICATION, MF_CHECKED, MF_SEPARATOR, MF_STRING, MSG, SW_HIDE,
     SW_SHOWNA, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON, WM_ENDSESSION, WM_HOTKEY,
-    WM_LBUTTONDBLCLK, WM_NCDESTROY, WM_QUERYENDSESSION, WM_RBUTTONUP, WM_TIMER, WNDCLASSEXW,
-    WS_POPUP,
+    WM_LBUTTONDBLCLK, WM_LBUTTONUP, WM_NCDESTROY, WM_QUERYENDSESSION, WM_RBUTTONUP, WM_TIMER,
+    WNDCLASSEXW, WS_POPUP,
 };
 
 use crate::model::{
@@ -30,8 +30,9 @@ use crate::storage::{
 };
 use crate::win32::dpi::enumerate_monitor_work_areas;
 use crate::win32::sticky_window::{
-    begin_quick_edit, clone_note_data, commit_active_inline_edit, create_sticky_window,
-    force_close_window, register_sticky_window_class, set_note_locked, set_note_z_index,
+    begin_quick_edit, bring_window_to_front, clone_note_data, commit_active_inline_edit,
+    create_sticky_window, force_close_window, register_sticky_window_class, set_note_locked,
+    set_note_z_index,
 };
 use crate::win32::system::{
     confirm_warning, is_startup_enabled, open_folder_in_explorer, open_json_dialog,
@@ -47,7 +48,9 @@ const MUTEX_NAME: &str = "ZenDesktopStickyNotesMutex_Rust_v2";
 
 const TRAY_ICON_ID: u32 = 1;
 const SAVE_TIMER_ID: usize = 100;
+const TRAY_CLICK_TIMER_ID: usize = 101;
 const SAVE_DEBOUNCE_MS: u32 = 750;
+const TRAY_SINGLE_CLICK_DELAY_MS: u32 = 240;
 
 const HOTKEY_NEW_NOTE: i32 = 9001;
 const HOTKEY_LOCK_ALL: i32 = 9002;
@@ -68,6 +71,7 @@ struct AppState {
     hinstance: HINSTANCE,
     open_windows: Vec<HWND>,
     is_all_hidden: bool,
+    suppress_next_tray_click: bool,
     has_pending_save: bool,
     save_failure_notified: bool,
     last_save_error: Option<String>,
@@ -184,6 +188,7 @@ pub fn run() {
         hinstance,
         open_windows: Vec::new(),
         is_all_hidden: false,
+        suppress_next_tray_click: false,
         has_pending_save: false,
         save_failure_notified: false,
         last_save_error: None,
@@ -332,6 +337,23 @@ fn toggle_visibility_all(host_hwnd: HWND) {
     }
 }
 
+fn bring_all_notes_to_front(host_hwnd: HWND) {
+    let hwnds = with_app_mut(host_hwnd, |st| {
+        st.is_all_hidden = false;
+        st.open_windows.clone()
+    })
+    .unwrap_or_default();
+
+    for &h in &hwnds {
+        bring_window_to_front(h);
+    }
+    if let Some(&last) = hwnds.last() {
+        unsafe {
+            SetForegroundWindow(last);
+        }
+    }
+}
+
 fn toggle_lock_all_windows(host_hwnd: HWND) {
     let hwnds = with_app(host_hwnd, |st| st.open_windows.clone()).unwrap_or_default();
     if hwnds.is_empty() {
@@ -420,6 +442,7 @@ fn exit_application(host_hwnd: HWND) {
         UnregisterHotKey(host_hwnd, HOTKEY_LOCK_ALL);
         UnregisterHotKey(host_hwnd, HOTKEY_TOGGLE_HIDE);
         KillTimer(host_hwnd, SAVE_TIMER_ID);
+        KillTimer(host_hwnd, TRAY_CLICK_TIMER_ID);
     }
 
     remove_tray_icon(host_hwnd);
@@ -444,7 +467,7 @@ fn add_tray_icon(host_hwnd: HWND, icon: HICON) {
     nid.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
     nid.uCallbackMessage = WM_APP_TRAY;
     nid.hIcon = icon;
-    copy_wide_into("桌面便签 (ZenNotes)", &mut nid.szTip);
+    copy_wide_into("桌面便签 (ZenNotes) · 单击唤起 / 双击显隐", &mut nid.szTip);
     unsafe {
         Shell_NotifyIconW(NIM_ADD, &nid);
     }
@@ -577,9 +600,25 @@ unsafe extern "system" fn host_wnd_proc(
         WM_APP_TRAY => {
             let event = (lparam as u32) & 0xFFFF;
             if event == WM_RBUTTONUP {
+                KillTimer(hwnd, TRAY_CLICK_TIMER_ID);
                 show_tray_menu(hwnd);
             } else if event == WM_LBUTTONDBLCLK {
+                KillTimer(hwnd, TRAY_CLICK_TIMER_ID);
+                with_app_mut(hwnd, |st| {
+                    st.suppress_next_tray_click = true;
+                });
                 toggle_visibility_all(hwnd);
+            } else if event == WM_LBUTTONUP {
+                let suppressed = with_app_mut(hwnd, |st| {
+                    let s = st.suppress_next_tray_click;
+                    st.suppress_next_tray_click = false;
+                    s
+                })
+                .unwrap_or(false);
+                if !suppressed {
+                    KillTimer(hwnd, TRAY_CLICK_TIMER_ID);
+                    SetTimer(hwnd, TRAY_CLICK_TIMER_ID, TRAY_SINGLE_CLICK_DELAY_MS, None);
+                }
             }
             return 0;
         }
@@ -614,6 +653,9 @@ unsafe extern "system" fn host_wnd_proc(
                 if pending {
                     save_all_notes_now(hwnd, false);
                 }
+            } else if wparam == TRAY_CLICK_TIMER_ID {
+                KillTimer(hwnd, TRAY_CLICK_TIMER_ID);
+                bring_all_notes_to_front(hwnd);
             }
             return 0;
         }
