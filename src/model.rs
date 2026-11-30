@@ -3,7 +3,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
-use crate::theme::{is_valid_theme_key, Rgb, DARK_THEME_KEYS};
+use crate::theme::{is_valid_theme_key, Rgb, BORDER_NONE_VALUE, DARK_THEME_KEYS};
 
 pub const CURRENT_SCHEMA_VERSION: u32 = 2;
 pub const DEFAULT_FONT_SIZE: f32 = 9.5;
@@ -128,10 +128,38 @@ pub struct StickyNoteData {
     pub is_collapsed: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub font_size: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub background_color: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub header_color: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub border_color: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text_color: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accent_color: Option<String>,
     #[serde(default = "now_millis")]
     pub created_at: i64,
     #[serde(default = "now_millis")]
     pub updated_at: i64,
+}
+
+impl StickyNoteData {
+    pub fn has_custom_colors(&self) -> bool {
+        self.background_color.is_some()
+            || self.header_color.is_some()
+            || self.border_color.is_some()
+            || self.text_color.is_some()
+            || self.accent_color.is_some()
+    }
+
+    pub fn clear_custom_colors(&mut self) {
+        self.background_color = None;
+        self.header_color = None;
+        self.border_color = None;
+        self.text_color = None;
+        self.accent_color = None;
+    }
 }
 
 fn default_note_id() -> String {
@@ -290,6 +318,29 @@ pub fn normalize_note(note: &mut StickyNoteData) {
     note.height = note.height.max(min_h);
     note.opacity = normalize_opacity(note.opacity);
     note.font_size = note.font_size.map(normalize_font_size).filter(|&s| (s - DEFAULT_FONT_SIZE).abs() > 0.01);
+    note.background_color = note
+        .background_color
+        .as_deref()
+        .and_then(|c| Rgb::from_hex(c).map(|r| r.to_hex()));
+    note.header_color = note
+        .header_color
+        .as_deref()
+        .and_then(|c| Rgb::from_hex(c).map(|r| r.to_hex()));
+    note.border_color = note.border_color.as_deref().and_then(|c| {
+        if c.trim().eq_ignore_ascii_case(BORDER_NONE_VALUE) {
+            Some(BORDER_NONE_VALUE.to_string())
+        } else {
+            Rgb::from_hex(c).map(|r| r.to_hex())
+        }
+    });
+    note.text_color = note
+        .text_color
+        .as_deref()
+        .and_then(|c| Rgb::from_hex(c).map(|r| r.to_hex()));
+    note.accent_color = note
+        .accent_color
+        .as_deref()
+        .and_then(|c| Rgb::from_hex(c).map(|r| r.to_hex()));
 
     for todo in &mut note.todos {
         if todo.id.trim().is_empty() {
@@ -371,6 +422,11 @@ pub fn create_default_notes() -> Vec<StickyNoteData> {
             opacity: 0.90,
             is_collapsed: false,
             font_size: None,
+            background_color: None,
+            header_color: None,
+            border_color: None,
+            text_color: None,
+            accent_color: None,
             created_at: now,
             updated_at: now,
         },
@@ -393,6 +449,11 @@ pub fn create_default_notes() -> Vec<StickyNoteData> {
             opacity: 0.90,
             is_collapsed: false,
             font_size: None,
+            background_color: None,
+            header_color: None,
+            border_color: None,
+            text_color: None,
+            accent_color: None,
             created_at: now,
             updated_at: now,
         },
@@ -415,6 +476,11 @@ pub fn create_default_notes() -> Vec<StickyNoteData> {
             opacity: 0.90,
             is_collapsed: false,
             font_size: None,
+            background_color: None,
+            header_color: None,
+            border_color: None,
+            text_color: None,
+            accent_color: None,
             created_at: now,
             updated_at: now,
         },
@@ -470,6 +536,11 @@ pub fn create_new_note(
         opacity: 0.90,
         is_collapsed: false,
         font_size: None,
+        background_color: None,
+        header_color: None,
+        border_color: None,
+        text_color: None,
+        accent_color: None,
         created_at: now,
         updated_at: now,
     }
@@ -883,5 +954,27 @@ mod tests {
         let container = parse_container_tolerant(json).unwrap();
         assert_eq!(container.notes[0].font_size, None);
         assert_eq!(container.notes[1].font_size, Some(13.0));
+    }
+
+    #[test]
+    fn custom_color_fields_normalize_and_preserve_border_none() {
+        let json = r##"{
+            "version": 2,
+            "notes": [{
+                "backgroundColor": "#1e293b",
+                "headerColor": "invalid",
+                "borderColor": "NONE",
+                "textColor": "#f8fafc",
+                "accentColor": "#38bdf8"
+            }]
+        }"##;
+        let container = parse_container_tolerant(json).unwrap();
+        let n = &container.notes[0];
+        assert_eq!(n.background_color.as_deref(), Some("#1E293B"));
+        assert_eq!(n.header_color, None);
+        assert_eq!(n.border_color.as_deref(), Some("none"));
+        assert_eq!(n.text_color.as_deref(), Some("#F8FAFC"));
+        assert_eq!(n.accent_color.as_deref(), Some("#38BDF8"));
+        assert!(n.has_custom_colors());
     }
 }

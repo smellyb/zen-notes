@@ -38,7 +38,8 @@ use crate::model::{
     SpanEdit, StickyNoteData, TodoItem, WindowCapabilities, DEFAULT_FONT_SIZE,
 };
 use crate::theme::{
-    get_theme, resolve_todo_colors, Rgb, FONT_COLORS, HIGHLIGHT_COLORS, OPACITY_LEVELS, THEMES,
+    resolve_note_theme, resolve_todo_colors, NoteTheme, Rgb, BACKGROUND_PRESETS, BORDER_NONE_VALUE,
+    BORDER_PRESETS, FONT_COLORS, HIGHLIGHT_COLORS, OPACITY_LEVELS, THEMES,
 };
 use crate::win32::dpi::{
     apply_dwm_border_color, apply_dwm_rounded_corners, apply_fallback_round_region,
@@ -93,6 +94,27 @@ const CMD_EDIT_CUT: u32 = 1501;
 const CMD_EDIT_COPY: u32 = 1502;
 const CMD_EDIT_PASTE: u32 = 1503;
 const CMD_EDIT_SELECT_ALL: u32 = 1504;
+
+const CMD_BORDER_DEFAULT: u32 = 1600;
+const CMD_BORDER_NONE: u32 = 1601;
+const CMD_BORDER_CUSTOM: u32 = 1602;
+const CMD_BORDER_PRESET_BASE: u32 = 1610;
+
+const CMD_BG_DEFAULT: u32 = 1630;
+const CMD_BG_CUSTOM: u32 = 1631;
+const CMD_BG_PRESET_BASE: u32 = 1640;
+
+const CMD_HEADER_DEFAULT: u32 = 1660;
+const CMD_HEADER_MATCH_BG: u32 = 1661;
+const CMD_HEADER_CUSTOM: u32 = 1662;
+
+const CMD_TEXT_DEFAULT: u32 = 1670;
+const CMD_TEXT_CUSTOM: u32 = 1671;
+
+const CMD_ACCENT_DEFAULT: u32 = 1680;
+const CMD_ACCENT_CUSTOM: u32 = 1681;
+
+const CMD_RESET_CUSTOM_COLORS: u32 = 1690;
 
 const CMD_TODO_FONT_DEFAULT: u32 = 2100;
 const CMD_TODO_FONT_BASE: u32 = 2101;
@@ -241,12 +263,35 @@ impl StickyWindowState {
                 DeleteObject(self.inline_edit_bg_brush);
             }
         }
-        let theme = get_theme(&self.note.color);
+        let (theme, _) = resolve_effective_theme(&self.note);
         let bg = match self.inline_edit_mode {
             Some(InlineEditMode::Title) => theme.header,
             _ => theme.background,
         };
         self.inline_edit_bg_brush = unsafe { CreateSolidBrush(bg.to_colorref()) };
+    }
+}
+
+fn resolve_effective_theme(note: &StickyNoteData) -> (NoteTheme, bool) {
+    resolve_note_theme(
+        &note.color,
+        note.background_color.as_deref(),
+        note.header_color.as_deref(),
+        note.border_color.as_deref(),
+        note.text_color.as_deref(),
+        note.accent_color.as_deref(),
+    )
+}
+
+fn contrasting_text_on(surface: Rgb, preferred: Rgb) -> Rgb {
+    if surface.is_light() == preferred.is_light() {
+        if surface.is_light() {
+            Rgb::new(24, 24, 27)
+        } else {
+            Rgb::new(244, 244, 245)
+        }
+    } else {
+        preferred
     }
 }
 
@@ -342,9 +387,13 @@ pub fn create_sticky_window(
     let phys_w = scale_px(note.width, dpi);
     let phys_h = scale_px(initial_h, dpi);
     let use_dwm_corners = apply_dwm_rounded_corners(hwnd);
-    let initial_theme = get_theme(&note.color);
-    let use_dwm_border =
-        use_dwm_corners && apply_dwm_border_color(hwnd, initial_theme.border.to_colorref());
+    let (initial_theme, show_border) = resolve_effective_theme(&note);
+    let border_opt = if show_border {
+        Some(initial_theme.border.to_colorref())
+    } else {
+        None
+    };
+    let use_dwm_border = use_dwm_corners && apply_dwm_border_color(hwnd, border_opt);
 
     let richedit_hwnd = create_richedit_control(hwnd, hinstance, CTRL_ID_RICHEDIT);
 
@@ -521,12 +570,13 @@ fn sync_window_visuals(hwnd: HWND) {
     let snapshot = with_state_mut(hwnd, |st| {
         st.is_syncing_ui = true;
         let caps = WindowCapabilities::from_note(&st.note);
-        let theme = get_theme(&st.note.color);
+        let (theme, show_border) = resolve_effective_theme(&st.note);
         let alpha = (normalize_opacity(st.note.opacity) * 255.0).round() as u8;
         let font_pt = st.note.font_size.unwrap_or(DEFAULT_FONT_SIZE);
         (
             caps,
             theme,
+            show_border,
             alpha,
             font_pt,
             st.note.is_pinned,
@@ -543,6 +593,7 @@ fn sync_window_visuals(hwnd: HWND) {
     let Some((
         caps,
         theme,
+        show_border,
         alpha,
         font_pt,
         is_pinned,
@@ -559,7 +610,12 @@ fn sync_window_visuals(hwnd: HWND) {
     };
 
     if use_dwm {
-        let ok = apply_dwm_border_color(hwnd, theme.border.to_colorref());
+        let border_opt = if show_border {
+            Some(theme.border.to_colorref())
+        } else {
+            None
+        };
+        let ok = apply_dwm_border_color(hwnd, border_opt);
         with_state_mut(hwnd, |st| {
             st.use_dwm_border = ok;
         });
@@ -584,7 +640,7 @@ fn sync_window_visuals(hwnd: HWND) {
         ShowWindow(richedit, if show_richedit { SW_SHOW } else { SW_HIDE });
     }
     if show_richedit {
-        write_text_and_spans(richedit, &content, &spans, theme, font_pt);
+        write_text_and_spans(richedit, &content, &spans, &theme, font_pt);
     }
 
     layout_children(hwnd, dpi, use_dwm);
@@ -719,7 +775,8 @@ fn paint_window(hwnd: HWND) {
 }
 
 unsafe fn draw_sticky_contents(hdc: HDC, st: &StickyWindowState, w: i32, h: i32) {
-    let theme = get_theme(&st.note.color);
+    let (theme, show_border) = resolve_effective_theme(&st.note);
+    let header_fg = contrasting_text_on(theme.header, theme.text);
     let caps = WindowCapabilities::from_note(&st.note);
     let dpi = st.dpi;
     let header_h = scale_px(HEADER_HEIGHT_LOGICAL, dpi);
@@ -735,7 +792,7 @@ unsafe fn draw_sticky_contents(hdc: HDC, st: &StickyWindowState, w: i32, h: i32)
     FillRect(hdc, &full_rc, bg_brush);
     DeleteObject(bg_brush);
 
-    // 2. Header bar + subtle bottom divider when expanded
+    // 2. Header bar + subtle bottom divider when expanded and distinct from body
     let header_brush = CreateSolidBrush(theme.header.to_colorref());
     let header_rc = RECT {
         left: 0,
@@ -746,8 +803,12 @@ unsafe fn draw_sticky_contents(hdc: HDC, st: &StickyWindowState, w: i32, h: i32)
     FillRect(hdc, &header_rc, header_brush);
     DeleteObject(header_brush);
 
-    if !st.note.is_collapsed && h > header_h {
-        let div_rgb = theme.header.blend(theme.border, 0.22);
+    if !st.note.is_collapsed && h > header_h && theme.header != theme.background {
+        let div_rgb = if show_border {
+            theme.header.blend(theme.border, 0.22)
+        } else {
+            theme.header.blend(header_fg, 0.14)
+        };
         let div_pen = CreatePen(PS_SOLID, 1, div_rgb.to_colorref());
         let old_p = SelectObject(hdc, div_pen);
         MoveToEx(hdc, 0, header_h - 1, ptr::null_mut());
@@ -777,7 +838,7 @@ unsafe fn draw_sticky_contents(hdc: HDC, st: &StickyWindowState, w: i32, h: i32)
         };
 
         if st.hovered_header_btn == Some(btn.id) && enabled {
-            let hover_rgb = theme.header.blend(theme.text, 0.14);
+            let hover_rgb = theme.header.blend(header_fg, 0.14);
             let h_brush = CreateSolidBrush(hover_rgb.to_colorref());
             let h_pen = CreatePen(PS_SOLID, 1, hover_rgb.to_colorref());
             let old_b = SelectObject(hdc, h_brush);
@@ -799,14 +860,14 @@ unsafe fn draw_sticky_contents(hdc: HDC, st: &StickyWindowState, w: i32, h: i32)
         }
 
         let fg = if !enabled {
-            theme.text.blend(theme.header, 0.58)
+            header_fg.blend(theme.header, 0.58)
         } else if (btn.id == HeaderButtonId::Lock && st.note.is_locked)
             || (btn.id == HeaderButtonId::Pin && st.note.is_pinned)
             || (btn.id == HeaderButtonId::Collapse && st.note.is_collapsed)
         {
             theme.accent
         } else {
-            theme.text
+            header_fg
         };
         SetTextColor(hdc, fg.to_colorref());
 
@@ -856,7 +917,8 @@ unsafe fn draw_sticky_contents(hdc: HDC, st: &StickyWindowState, w: i32, h: i32)
         let (_, _, _, stats_text) = todo_stats(&st.note.todos);
         if !stats_text.is_empty() {
             SelectObject(hdc, st.fonts.stats);
-            SetTextColor(hdc, theme.sub_text.to_colorref());
+            let stats_fg = contrasting_text_on(theme.header, theme.sub_text);
+            SetTextColor(hdc, stats_fg.to_colorref());
             let stats_w = scale_px(76, dpi);
             let mut stats_rc = RECT {
                 left: (title_right - stats_w).max(scale_px(80, dpi)),
@@ -879,7 +941,7 @@ unsafe fn draw_sticky_contents(hdc: HDC, st: &StickyWindowState, w: i32, h: i32)
     // 5. Title text (unless currently editing title inline)
     if st.inline_edit_mode != Some(InlineEditMode::Title) {
         SelectObject(hdc, st.fonts.title);
-        SetTextColor(hdc, theme.text.to_colorref());
+        SetTextColor(hdc, header_fg.to_colorref());
         let mut title_rc = RECT {
             left: scale_px(12, dpi),
             top: 0,
@@ -937,7 +999,7 @@ unsafe fn draw_sticky_contents(hdc: HDC, st: &StickyWindowState, w: i32, h: i32)
     }
 
     // 8. Fallback border for Windows 10 (Windows 11 uses native DWMWA_BORDER_COLOR)
-    if !st.use_dwm_border {
+    if show_border && !st.use_dwm_border {
         let border_w = scale_px(2, dpi).max(1);
         let border_pen = CreatePen(PS_SOLID, border_w, theme.border.to_colorref());
         let null_brush = GetStockObject(NULL_BRUSH);
@@ -958,7 +1020,7 @@ unsafe fn draw_sticky_contents(hdc: HDC, st: &StickyWindowState, w: i32, h: i32)
 }
 
 unsafe fn draw_todo_list(hdc: HDC, st: &StickyWindowState, w: i32, h: i32) {
-    let theme = get_theme(&st.note.color);
+    let (theme, _) = resolve_effective_theme(&st.note);
     let dpi = st.dpi;
     let header_h = scale_px(HEADER_HEIGHT_LOGICAL, dpi);
     let pad_x = scale_px(CONTENT_PAD_X_LOGICAL, dpi);
@@ -1079,7 +1141,7 @@ unsafe fn draw_todo_list(hdc: HDC, st: &StickyWindowState, w: i32, h: i32) {
                 item.completed,
                 item.color.as_deref(),
                 item.highlight.as_deref(),
-                theme,
+                &theme,
             );
             SelectObject(
                 hdc,
@@ -1584,14 +1646,14 @@ fn apply_text_format_to_selection(hwnd: HWND, edit: SpanEdit) {
             st.last_highlight_hex = hex.clone();
         }
         st.note.spans = apply_span_edit(&st.note.spans, utf16_len, sel_start, sel_end, edit);
-        let theme = get_theme(&st.note.color);
+        let (theme, _) = resolve_effective_theme(&st.note);
         let font_pt = st.note.font_size.unwrap_or(DEFAULT_FONT_SIZE);
         Some((st.richedit_hwnd, st.note.spans.clone(), theme, font_pt))
     })
     .flatten();
 
     if let Some((richedit, spans, theme, font_pt)) = updated {
-        apply_theme_and_spans(richedit, &spans, theme, font_pt);
+        apply_theme_and_spans(richedit, &spans, &theme, font_pt);
         mark_changed(hwnd);
     }
 }
@@ -1646,13 +1708,13 @@ fn adjust_font_size(hwnd: HWND, delta_steps: isize) {
         } else {
             Some(next)
         };
-        let theme = get_theme(&st.note.color);
+        let (theme, _) = resolve_effective_theme(&st.note);
         Some((st.richedit_hwnd, st.note.spans.clone(), theme, next))
     })
     .flatten();
 
     if let Some((richedit, spans, theme, font_pt)) = updated {
-        apply_theme_and_spans(richedit, &spans, theme, font_pt);
+        apply_theme_and_spans(richedit, &spans, &theme, font_pt);
         mark_changed(hwnd);
     }
 }
@@ -1666,7 +1728,7 @@ fn reset_font_size(hwnd: HWND) {
             return None;
         }
         st.note.font_size = None;
-        let theme = get_theme(&st.note.color);
+        let (theme, _) = resolve_effective_theme(&st.note);
         Some((
             st.richedit_hwnd,
             st.note.spans.clone(),
@@ -1677,7 +1739,7 @@ fn reset_font_size(hwnd: HWND) {
     .flatten();
 
     if let Some((richedit, spans, theme, font_pt)) = updated {
-        apply_theme_and_spans(richedit, &spans, theme, font_pt);
+        apply_theme_and_spans(richedit, &spans, &theme, font_pt);
         mark_changed(hwnd);
     }
 }
@@ -1769,6 +1831,7 @@ fn show_more_menu(hwnd: HWND, anchor: POINT) {
             (0, 0)
         };
         let completed_count = st.note.todos.iter().filter(|t| t.completed).count();
+        let (eff_theme, _) = resolve_effective_theme(&st.note);
         Some((
             st.note.note_type,
             st.note.color.clone(),
@@ -1777,6 +1840,13 @@ fn show_more_menu(hwnd: HWND, anchor: POINT) {
             caps.can_edit_body,
             e > s,
             completed_count,
+            st.note.background_color.clone(),
+            st.note.header_color.clone(),
+            st.note.border_color.clone(),
+            st.note.text_color.clone(),
+            st.note.accent_color.clone(),
+            st.note.has_custom_colors(),
+            eff_theme.background.to_hex(),
         ))
     })
     .flatten();
@@ -1789,6 +1859,13 @@ fn show_more_menu(hwnd: HWND, anchor: POINT) {
         can_format,
         has_sel,
         completed_count,
+        cur_bg_custom,
+        cur_header_custom,
+        cur_border_custom,
+        cur_text_custom,
+        cur_accent_custom,
+        has_custom_colors,
+        eff_bg_hex,
     )) = info
     else {
         return;
@@ -1825,10 +1902,119 @@ fn show_more_menu(hwnd: HWND, anchor: POINT) {
 
         let theme_sub = CreatePopupMenu();
         for (idx, t) in THEMES.iter().enumerate() {
-            append_menu_item(theme_sub, CMD_THEME_BASE + idx as u32, t.name, cur_theme == t.key, true);
+            append_menu_item(
+                theme_sub,
+                CMD_THEME_BASE + idx as u32,
+                t.name,
+                cur_theme == t.key && !has_custom_colors,
+                true,
+            );
         }
         let theme_label = to_wide("选择便签色彩主题");
         AppendMenuW(menu, MF_POPUP, theme_sub as usize, theme_label.as_ptr());
+
+        // Independent per-note custom appearance submenu
+        let custom_sub = CreatePopupMenu();
+
+        let border_sub = CreatePopupMenu();
+        append_menu_item(border_sub, CMD_BORDER_DEFAULT, "跟随主题", cur_border_custom.is_none(), true);
+        append_menu_item(
+            border_sub,
+            CMD_BORDER_NONE,
+            "隐藏边框（无边框）",
+            cur_border_custom.as_deref() == Some(BORDER_NONE_VALUE),
+            true,
+        );
+        AppendMenuW(border_sub, MF_SEPARATOR, 0, ptr::null());
+        for (idx, c) in BORDER_PRESETS.iter().enumerate() {
+            let hex = c.rgb.to_hex();
+            append_menu_item(
+                border_sub,
+                CMD_BORDER_PRESET_BASE + idx as u32,
+                c.name,
+                cur_border_custom.as_deref() == Some(hex.as_str()),
+                true,
+            );
+        }
+        AppendMenuW(border_sub, MF_SEPARATOR, 0, ptr::null());
+        append_menu_item(border_sub, CMD_BORDER_CUSTOM, "自选边框颜色...", false, true);
+        let border_label = to_wide("边框颜色");
+        AppendMenuW(custom_sub, MF_POPUP, border_sub as usize, border_label.as_ptr());
+
+        let bg_sub = CreatePopupMenu();
+        append_menu_item(bg_sub, CMD_BG_DEFAULT, "跟随主题", cur_bg_custom.is_none(), true);
+        AppendMenuW(bg_sub, MF_SEPARATOR, 0, ptr::null());
+        for (idx, c) in BACKGROUND_PRESETS.iter().enumerate() {
+            let hex = c.rgb.to_hex();
+            append_menu_item(
+                bg_sub,
+                CMD_BG_PRESET_BASE + idx as u32,
+                c.name,
+                cur_bg_custom.as_deref() == Some(hex.as_str()),
+                true,
+            );
+        }
+        AppendMenuW(bg_sub, MF_SEPARATOR, 0, ptr::null());
+        append_menu_item(bg_sub, CMD_BG_CUSTOM, "自选背景颜色...", false, true);
+        let bg_label = to_wide("背景颜色");
+        AppendMenuW(custom_sub, MF_POPUP, bg_sub as usize, bg_label.as_ptr());
+
+        let header_sub = CreatePopupMenu();
+        append_menu_item(
+            header_sub,
+            CMD_HEADER_DEFAULT,
+            "跟随背景自动配色",
+            cur_header_custom.is_none(),
+            true,
+        );
+        append_menu_item(
+            header_sub,
+            CMD_HEADER_MATCH_BG,
+            "与背景同色（极简一体）",
+            cur_header_custom.as_deref() == Some(eff_bg_hex.as_str()),
+            true,
+        );
+        AppendMenuW(header_sub, MF_SEPARATOR, 0, ptr::null());
+        append_menu_item(header_sub, CMD_HEADER_CUSTOM, "自选标题栏颜色...", false, true);
+        let header_label = to_wide("标题栏颜色");
+        AppendMenuW(custom_sub, MF_POPUP, header_sub as usize, header_label.as_ptr());
+
+        let text_sub = CreatePopupMenu();
+        append_menu_item(
+            text_sub,
+            CMD_TEXT_DEFAULT,
+            "跟随主题自动适配",
+            cur_text_custom.is_none(),
+            true,
+        );
+        AppendMenuW(text_sub, MF_SEPARATOR, 0, ptr::null());
+        append_menu_item(text_sub, CMD_TEXT_CUSTOM, "自选默认文字颜色...", false, true);
+        let text_label = to_wide("默认文字颜色");
+        AppendMenuW(custom_sub, MF_POPUP, text_sub as usize, text_label.as_ptr());
+
+        let accent_sub = CreatePopupMenu();
+        append_menu_item(
+            accent_sub,
+            CMD_ACCENT_DEFAULT,
+            "跟随主题",
+            cur_accent_custom.is_none(),
+            true,
+        );
+        AppendMenuW(accent_sub, MF_SEPARATOR, 0, ptr::null());
+        append_menu_item(accent_sub, CMD_ACCENT_CUSTOM, "自选强调色...", false, true);
+        let accent_label = to_wide("强调色（图标 / 勾选框）");
+        AppendMenuW(custom_sub, MF_POPUP, accent_sub as usize, accent_label.as_ptr());
+
+        AppendMenuW(custom_sub, MF_SEPARATOR, 0, ptr::null());
+        append_menu_item(
+            custom_sub,
+            CMD_RESET_CUSTOM_COLORS,
+            "恢复当前主题默认配色",
+            false,
+            has_custom_colors,
+        );
+        let custom_label = to_wide("自定义外观颜色");
+        AppendMenuW(menu, MF_POPUP, custom_sub as usize, custom_label.as_ptr());
 
         let op_sub = CreatePopupMenu();
         for (idx, op) in OPACITY_LEVELS.iter().enumerate() {
@@ -1940,7 +2126,7 @@ fn handle_menu_command(hwnd: HWND, cmd: u32, title: &str) {
         CMD_HIGHLIGHT_CLEAR => apply_text_format_to_selection(hwnd, SpanEdit::SetHighlight(None)),
         CMD_FONT_DEFAULT => apply_text_format_to_selection(hwnd, SpanEdit::SetColor(None)),
         CMD_FONT_CUSTOM => {
-            let initial = with_state(hwnd, |st| get_theme(&st.note.color).text)
+            let initial = with_state(hwnd, |st| resolve_effective_theme(&st.note).0.text)
                 .unwrap_or(Rgb::new(255, 255, 255));
             if let Some(picked) = pick_color_dialog(hwnd, initial) {
                 apply_text_format_to_selection(hwnd, SpanEdit::SetColor(Some(picked.to_hex())));
@@ -1971,6 +2157,140 @@ fn handle_menu_command(hwnd: HWND, cmd: u32, title: &str) {
                 select_all(re);
             }
         }
+        CMD_BORDER_DEFAULT => {
+            with_state_mut(hwnd, |st| {
+                st.note.border_color = None;
+            });
+            sync_window_visuals(hwnd);
+            mark_changed(hwnd);
+        }
+        CMD_BORDER_NONE => {
+            with_state_mut(hwnd, |st| {
+                st.note.border_color = Some(BORDER_NONE_VALUE.to_string());
+            });
+            sync_window_visuals(hwnd);
+            mark_changed(hwnd);
+        }
+        CMD_BORDER_CUSTOM => {
+            let initial = with_state(hwnd, |st| resolve_effective_theme(&st.note).0.border)
+                .unwrap_or(Rgb::new(234, 179, 8));
+            if let Some(picked) = pick_color_dialog(hwnd, initial) {
+                with_state_mut(hwnd, |st| {
+                    st.note.border_color = Some(picked.to_hex());
+                });
+                sync_window_visuals(hwnd);
+                mark_changed(hwnd);
+            }
+        }
+        CMD_BG_DEFAULT => {
+            with_state_mut(hwnd, |st| {
+                st.note.background_color = None;
+            });
+            sync_window_visuals(hwnd);
+            mark_changed(hwnd);
+        }
+        CMD_BG_CUSTOM => {
+            let initial = with_state(hwnd, |st| resolve_effective_theme(&st.note).0.background)
+                .unwrap_or(Rgb::new(24, 24, 28));
+            if let Some(picked) = pick_color_dialog(hwnd, initial) {
+                with_state_mut(hwnd, |st| {
+                    st.note.background_color = Some(picked.to_hex());
+                });
+                sync_window_visuals(hwnd);
+                mark_changed(hwnd);
+            }
+        }
+        CMD_HEADER_DEFAULT => {
+            with_state_mut(hwnd, |st| {
+                st.note.header_color = None;
+            });
+            sync_window_visuals(hwnd);
+            mark_changed(hwnd);
+        }
+        CMD_HEADER_MATCH_BG => {
+            with_state_mut(hwnd, |st| {
+                let (eff, _) = resolve_effective_theme(&st.note);
+                st.note.header_color = Some(eff.background.to_hex());
+            });
+            sync_window_visuals(hwnd);
+            mark_changed(hwnd);
+        }
+        CMD_HEADER_CUSTOM => {
+            let initial = with_state(hwnd, |st| resolve_effective_theme(&st.note).0.header)
+                .unwrap_or(Rgb::new(36, 36, 42));
+            if let Some(picked) = pick_color_dialog(hwnd, initial) {
+                with_state_mut(hwnd, |st| {
+                    st.note.header_color = Some(picked.to_hex());
+                });
+                sync_window_visuals(hwnd);
+                mark_changed(hwnd);
+            }
+        }
+        CMD_TEXT_DEFAULT => {
+            with_state_mut(hwnd, |st| {
+                st.note.text_color = None;
+            });
+            sync_window_visuals(hwnd);
+            mark_changed(hwnd);
+        }
+        CMD_TEXT_CUSTOM => {
+            let initial = with_state(hwnd, |st| resolve_effective_theme(&st.note).0.text)
+                .unwrap_or(Rgb::new(244, 244, 245));
+            if let Some(picked) = pick_color_dialog(hwnd, initial) {
+                with_state_mut(hwnd, |st| {
+                    st.note.text_color = Some(picked.to_hex());
+                });
+                sync_window_visuals(hwnd);
+                mark_changed(hwnd);
+            }
+        }
+        CMD_ACCENT_DEFAULT => {
+            with_state_mut(hwnd, |st| {
+                st.note.accent_color = None;
+            });
+            sync_window_visuals(hwnd);
+            mark_changed(hwnd);
+        }
+        CMD_ACCENT_CUSTOM => {
+            let initial = with_state(hwnd, |st| resolve_effective_theme(&st.note).0.accent)
+                .unwrap_or(Rgb::new(234, 179, 8));
+            if let Some(picked) = pick_color_dialog(hwnd, initial) {
+                with_state_mut(hwnd, |st| {
+                    st.note.accent_color = Some(picked.to_hex());
+                });
+                sync_window_visuals(hwnd);
+                mark_changed(hwnd);
+            }
+        }
+        CMD_RESET_CUSTOM_COLORS => {
+            with_state_mut(hwnd, |st| {
+                st.note.clear_custom_colors();
+            });
+            sync_window_visuals(hwnd);
+            mark_changed(hwnd);
+        }
+        c if (CMD_BORDER_PRESET_BASE..CMD_BORDER_PRESET_BASE + BORDER_PRESETS.len() as u32)
+            .contains(&c) =>
+        {
+            let idx = (c - CMD_BORDER_PRESET_BASE) as usize;
+            let hex = BORDER_PRESETS[idx].rgb.to_hex();
+            with_state_mut(hwnd, |st| {
+                st.note.border_color = Some(hex);
+            });
+            sync_window_visuals(hwnd);
+            mark_changed(hwnd);
+        }
+        c if (CMD_BG_PRESET_BASE..CMD_BG_PRESET_BASE + BACKGROUND_PRESETS.len() as u32)
+            .contains(&c) =>
+        {
+            let idx = (c - CMD_BG_PRESET_BASE) as usize;
+            let hex = BACKGROUND_PRESETS[idx].rgb.to_hex();
+            with_state_mut(hwnd, |st| {
+                st.note.background_color = Some(hex);
+            });
+            sync_window_visuals(hwnd);
+            mark_changed(hwnd);
+        }
         c if (CMD_HIGHLIGHT_BASE..CMD_HIGHLIGHT_BASE + HIGHLIGHT_COLORS.len() as u32)
             .contains(&c) =>
         {
@@ -1987,6 +2307,7 @@ fn handle_menu_command(hwnd: HWND, cmd: u32, title: &str) {
             let idx = (c - CMD_THEME_BASE) as usize;
             with_state_mut(hwnd, |st| {
                 st.note.color = THEMES[idx].key.to_string();
+                st.note.clear_custom_colors();
             });
             sync_window_visuals(hwnd);
             mark_changed(hwnd);
@@ -2014,7 +2335,7 @@ fn show_todo_context_menu(hwnd: HWND, todo_idx: usize) {
         Some((
             item.color.clone(),
             item.highlight.clone(),
-            get_theme(&st.note.color).text,
+            resolve_effective_theme(&st.note).0.text,
             completed_count,
         ))
     })
@@ -2339,15 +2660,17 @@ fn show_header_tooltip(hwnd: HWND, btn: HeaderButtonId) {
 
     let setup = with_state(hwnd, |st| {
         let btn_rect = st.header_buttons.iter().find(|b| b.id == btn)?.rect;
-        let theme = get_theme(&st.note.color);
+        let (theme, _) = resolve_effective_theme(&st.note);
         let text = header_button_tooltip_text(&st.note, btn).to_string();
+        let tip_bg = theme.header.blend(theme.background, 0.25);
+        let tip_fg = contrasting_text_on(tip_bg, theme.text);
         Some((
             st.hinstance,
             st.dpi,
             btn_rect,
             text,
-            theme.header.blend(theme.background, 0.25),
-            theme.text,
+            tip_bg,
+            tip_fg,
             theme.border,
         ))
     })
@@ -2454,7 +2777,7 @@ fn show_header_tooltip(hwnd: HWND, btn: HeaderButtonId) {
         return;
     }
 
-    let use_dwm_border = apply_dwm_border_color(tip_hwnd, border.to_colorref());
+    let use_dwm_border = apply_dwm_border_color(tip_hwnd, Some(border.to_colorref()));
     let _ = apply_dwm_rounded_corners(tip_hwnd);
 
     let tip_state = Box::new(TooltipState {
@@ -2982,12 +3305,13 @@ unsafe extern "system" fn sticky_wnd_proc(
                 if st.inline_edit_hwnd != edit_hwnd {
                     return None;
                 }
-                let theme = get_theme(&st.note.color);
+                let (theme, _) = resolve_effective_theme(&st.note);
                 let bg = match st.inline_edit_mode {
                     Some(InlineEditMode::Title) => theme.header,
                     _ => theme.background,
                 };
-                Some((theme.text.to_colorref(), bg.to_colorref(), st.inline_edit_bg_brush))
+                let fg = contrasting_text_on(bg, theme.text);
+                Some((fg.to_colorref(), bg.to_colorref(), st.inline_edit_bg_brush))
             })
             .flatten();
             if let Some((fg, bg, brush)) = res {

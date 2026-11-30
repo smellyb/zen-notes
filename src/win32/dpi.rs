@@ -60,13 +60,16 @@ pub fn apply_dwm_rounded_corners(hwnd: HWND) -> bool {
 
 /// Sets the native Windows 11 DWM window border color (`DWMWA_BORDER_COLOR = 34`) so the border
 /// aligns seamlessly with DWM's rounded corners without double-edge artifacts.
-pub fn apply_dwm_border_color(hwnd: HWND, colorref: u32) -> bool {
+/// Passing `None` hides the border cleanly using `DWMWA_COLOR_NONE` (`0xFFFF_FFFE`).
+pub fn apply_dwm_border_color(hwnd: HWND, colorref: Option<u32>) -> bool {
     const DWMWA_BORDER_COLOR_ATTR: u32 = 34;
+    const DWMWA_COLOR_NONE: u32 = 0xFFFF_FFFE;
+    let value = colorref.unwrap_or(DWMWA_COLOR_NONE);
     let hr = unsafe {
         DwmSetWindowAttribute(
             hwnd,
             DWMWA_BORDER_COLOR_ATTR,
-            &colorref as *const u32 as *const c_void,
+            &value as *const u32 as *const c_void,
             size_of::<u32>() as u32,
         )
     };

@@ -203,6 +203,30 @@ pub const FONT_COLORS: [NamedColor; 10] = [
     NamedColor { name: "黑色", rgb: Rgb::new(0, 0, 0) },
 ];
 
+pub const BORDER_NONE_VALUE: &str = "none";
+
+pub const BORDER_PRESETS: [NamedColor; 8] = [
+    NamedColor { name: "琥珀金", rgb: Rgb::new(234, 179, 8) },
+    NamedColor { name: "冰川蓝", rgb: Rgb::new(56, 189, 248) },
+    NamedColor { name: "极光绿", rgb: Rgb::new(52, 211, 153) },
+    NamedColor { name: "赛博紫", rgb: Rgb::new(192, 132, 252) },
+    NamedColor { name: "珊瑚红", rgb: Rgb::new(244, 63, 94) },
+    NamedColor { name: "暖日橙", rgb: Rgb::new(251, 146, 60) },
+    NamedColor { name: "钛银灰", rgb: Rgb::new(113, 113, 122) },
+    NamedColor { name: "纯净白", rgb: Rgb::new(228, 228, 231) },
+];
+
+pub const BACKGROUND_PRESETS: [NamedColor; 8] = [
+    NamedColor { name: "黑曜石深黑", rgb: Rgb::new(24, 24, 28) },
+    NamedColor { name: "深空夜蓝", rgb: Rgb::new(15, 23, 42) },
+    NamedColor { name: "森林深绿", rgb: Rgb::new(15, 33, 27) },
+    NamedColor { name: "暮夜暗紫", rgb: Rgb::new(26, 20, 46) },
+    NamedColor { name: "暖炭深灰", rgb: Rgb::new(39, 39, 42) },
+    NamedColor { name: "素雅米白", rgb: Rgb::new(250, 248, 245) },
+    NamedColor { name: "日光暖黄", rgb: Rgb::new(254, 249, 195) },
+    NamedColor { name: "清透天蓝", rgb: Rgb::new(224, 242, 254) },
+];
+
 pub fn get_theme(key: &str) -> &'static NoteTheme {
     THEMES
         .iter()
@@ -212,6 +236,65 @@ pub fn get_theme(key: &str) -> &'static NoteTheme {
 
 pub fn is_valid_theme_key(key: &str) -> bool {
     THEMES.iter().any(|t| t.key == key)
+}
+
+/// Computes the effective theme for a note after applying optional per-note color overrides.
+/// Returns `(effective_theme, show_border)`. Automatically adapts header & text contrast if the
+/// user overrides the background to an opposite lightness without overriding text/header manually.
+pub fn resolve_note_theme(
+    theme_key: &str,
+    custom_bg: Option<&str>,
+    custom_header: Option<&str>,
+    custom_border: Option<&str>,
+    custom_text: Option<&str>,
+    custom_accent: Option<&str>,
+) -> (NoteTheme, bool) {
+    let mut t = *get_theme(theme_key);
+    let base_is_light = t.background.is_light();
+
+    if let Some(bg) = custom_bg.and_then(Rgb::from_hex) {
+        t.background = bg;
+        if custom_header.and_then(Rgb::from_hex).is_none() {
+            t.header = if bg.is_light() {
+                bg.blend(Rgb::new(0, 0, 0), 0.06)
+            } else {
+                bg.blend(Rgb::new(255, 255, 255), 0.07)
+            };
+        }
+        if custom_text.and_then(Rgb::from_hex).is_none() && bg.is_light() != base_is_light {
+            if bg.is_light() {
+                t.text = Rgb::new(24, 24, 27);
+                t.sub_text = Rgb::new(100, 116, 139);
+            } else {
+                t.text = Rgb::new(244, 244, 245);
+                t.sub_text = Rgb::new(161, 161, 170);
+            }
+        }
+    }
+
+    if let Some(hdr) = custom_header.and_then(Rgb::from_hex) {
+        t.header = hdr;
+    }
+
+    let mut show_border = true;
+    if let Some(raw_border) = custom_border {
+        if raw_border.eq_ignore_ascii_case(BORDER_NONE_VALUE) {
+            show_border = false;
+        } else if let Some(b) = Rgb::from_hex(raw_border) {
+            t.border = b;
+        }
+    }
+
+    if let Some(txt) = custom_text.and_then(Rgb::from_hex) {
+        t.text = txt;
+        t.sub_text = txt.blend(t.background, 0.35);
+    }
+
+    if let Some(acc) = custom_accent.and_then(Rgb::from_hex) {
+        t.accent = acc;
+    }
+
+    (t, show_border)
 }
 
 /// Computes readable foreground and background colors for a rich-text span under any theme.
@@ -300,5 +383,34 @@ mod tests {
         let (fg, bg) = resolve_todo_colors(true, Some("#EF4444"), None, dark);
         assert!(bg.is_none());
         assert_eq!(fg, Rgb::new(239, 68, 68).blend(dark.background, 0.45));
+    }
+
+    #[test]
+    fn custom_colors_override_border_bg_and_auto_flip_contrast() {
+        let (t1, show1) = resolve_note_theme(
+            "dark-gold",
+            Some("#FAF8F5"),
+            None,
+            Some("none"),
+            None,
+            Some("#0EA5E9"),
+        );
+        assert!(!show1);
+        assert_eq!(t1.background, Rgb::new(250, 248, 245));
+        assert!(!t1.text.is_light());
+        assert_eq!(t1.accent, Rgb::new(14, 165, 233));
+
+        let (t2, show2) = resolve_note_theme(
+            "dark-gold",
+            None,
+            Some("#111111"),
+            Some("#F43F5E"),
+            Some("#E2E8F0"),
+            None,
+        );
+        assert!(show2);
+        assert_eq!(t2.header, Rgb::new(17, 17, 17));
+        assert_eq!(t2.border, Rgb::new(244, 63, 94));
+        assert_eq!(t2.text, Rgb::new(226, 232, 240));
     }
 }
