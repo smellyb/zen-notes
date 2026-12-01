@@ -27,6 +27,7 @@ pub fn generate_id(prefix: &str) -> String {
 pub enum NoteType {
     Text,
     Todo,
+    Table,
 }
 
 impl Default for NoteType {
@@ -89,6 +90,285 @@ impl TodoItem {
     }
 }
 
+pub const MAX_TABLE_ROWS: usize = 50;
+pub const MAX_TABLE_COLS: usize = 12;
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct TableCell {
+    #[serde(default)]
+    pub text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub highlight: Option<String>,
+}
+
+impl TableCell {
+    pub fn new(text: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            color: None,
+            highlight: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TableData {
+    #[serde(default = "default_true")]
+    pub has_header: bool,
+    #[serde(default)]
+    pub rows: Vec<Vec<TableCell>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub col_weights: Vec<f32>,
+}
+
+impl Default for TableData {
+    fn default() -> Self {
+        Self::default_starter()
+    }
+}
+
+impl TableData {
+    pub fn default_starter() -> Self {
+        Self {
+            has_header: true,
+            rows: vec![
+                vec![
+                    TableCell::new("项目"),
+                    TableCell::new("状态"),
+                    TableCell::new("备注"),
+                ],
+                vec![TableCell::default(), TableCell::default(), TableCell::default()],
+                vec![TableCell::default(), TableCell::default(), TableCell::default()],
+            ],
+            col_weights: vec![1.0, 1.0, 1.0],
+        }
+    }
+
+    pub fn row_count(&self) -> usize {
+        self.rows.len()
+    }
+
+    pub fn col_count(&self) -> usize {
+        self.rows.first().map(|r| r.len()).unwrap_or(0)
+    }
+
+    pub fn normalize(&mut self) {
+        if self.rows.is_empty() {
+            *self = Self::default_starter();
+            return;
+        }
+        self.rows.truncate(MAX_TABLE_ROWS);
+        let cols = self
+            .rows
+            .iter()
+            .map(|r| r.len())
+            .max()
+            .unwrap_or(3)
+            .clamp(1, MAX_TABLE_COLS);
+
+        for row in &mut self.rows {
+            row.truncate(cols);
+            while row.len() < cols {
+                row.push(TableCell::default());
+            }
+            for cell in row.iter_mut() {
+                cell.color = cell
+                    .color
+                    .as_deref()
+                    .and_then(|c| Rgb::from_hex(c).map(|r| r.to_hex()));
+                cell.highlight = cell
+                    .highlight
+                    .as_deref()
+                    .and_then(|c| Rgb::from_hex(c).map(|r| r.to_hex()));
+            }
+        }
+
+        let valid_weights = self.col_weights.len() == cols
+            && self
+                .col_weights
+                .iter()
+                .all(|w| w.is_finite() && *w > 0.0);
+        if valid_weights {
+            for w in &mut self.col_weights {
+                *w = w.clamp(0.2, 5.0);
+            }
+        } else {
+            self.col_weights = vec![1.0; cols];
+        }
+    }
+
+    pub fn insert_row(&mut self, at: usize) -> bool {
+        if self.rows.len() >= MAX_TABLE_ROWS {
+            return false;
+        }
+        let cols = self.col_count().max(1);
+        let idx = at.min(self.rows.len());
+        self.rows.insert(idx, vec![TableCell::default(); cols]);
+        true
+    }
+
+    pub fn delete_row(&mut self, idx: usize) -> bool {
+        if self.rows.len() <= 1 || idx >= self.rows.len() {
+            return false;
+        }
+        self.rows.remove(idx);
+        true
+    }
+
+    pub fn insert_col(&mut self, at: usize) -> bool {
+        let cols = self.col_count();
+        if cols >= MAX_TABLE_COLS {
+            return false;
+        }
+        let idx = at.min(cols);
+        for (r_idx, row) in self.rows.iter_mut().enumerate() {
+            let cell = if r_idx == 0 && self.has_header {
+                TableCell::new(format!("列{}", cols + 1))
+            } else {
+                TableCell::default()
+            };
+            row.insert(idx, cell);
+        }
+        if self.col_weights.len() == cols {
+            self.col_weights.insert(idx, 1.0);
+        } else {
+            self.col_weights = vec![1.0; cols + 1];
+        }
+        true
+    }
+
+    pub fn delete_col(&mut self, idx: usize) -> bool {
+        let cols = self.col_count();
+        if cols <= 1 || idx >= cols {
+            return false;
+        }
+        for row in &mut self.rows {
+            if idx < row.len() {
+                row.remove(idx);
+            }
+        }
+        if idx < self.col_weights.len() {
+            self.col_weights.remove(idx);
+        }
+        if self.col_weights.len() != cols - 1 {
+            self.col_weights = vec![1.0; cols - 1];
+        }
+        true
+    }
+
+    pub fn reset_col_weights(&mut self) {
+        let cols = self.col_count().max(1);
+        self.col_weights = vec![1.0; cols];
+    }
+
+    pub fn paste_tsv(&mut self, start_row: usize, start_col: usize, raw: &str) -> bool {
+        let cleaned = raw.replace("\r\n", "\n").replace('\r', "\n");
+        let mut lines: Vec<&str> = cleaned.split('\n').collect();
+        while lines.len() > 1 && lines.last().is_some_and(|l| l.is_empty()) {
+            lines.pop();
+        }
+        if lines.is_empty() {
+            return false;
+        }
+
+        let parsed: Vec<Vec<&str>> = lines.into_iter().map(|l| l.split('\t').collect()).collect();
+        let max_paste_cols = parsed.iter().map(|r| r.len()).max().unwrap_or(0);
+        if max_paste_cols == 0 {
+            return false;
+        }
+
+        let target_rows = (start_row + parsed.len()).min(MAX_TABLE_ROWS);
+        let target_cols = (start_col + max_paste_cols).min(MAX_TABLE_COLS);
+
+        let cur_cols = self.col_count().max(1);
+        if target_cols > cur_cols {
+            let add = target_cols - cur_cols;
+            for row in &mut self.rows {
+                for _ in 0..add {
+                    row.push(TableCell::default());
+                }
+            }
+            self.col_weights.resize(target_cols, 1.0);
+        }
+        let cols = self.col_count().max(target_cols);
+        while self.rows.len() < target_rows {
+            self.rows.push(vec![TableCell::default(); cols]);
+        }
+
+        let mut changed = false;
+        for (dr, p_row) in parsed.iter().enumerate() {
+            let r = start_row + dr;
+            if r >= self.rows.len() {
+                break;
+            }
+            for (dc, val) in p_row.iter().enumerate() {
+                let c = start_col + dc;
+                if c >= self.rows[r].len() {
+                    break;
+                }
+                let next = val.trim().to_string();
+                if self.rows[r][c].text != next {
+                    self.rows[r][c].text = next;
+                    changed = true;
+                }
+            }
+        }
+        self.normalize();
+        changed || target_rows > 0
+    }
+
+    pub fn to_tsv(&self) -> String {
+        self.rows
+            .iter()
+            .map(|row| {
+                row.iter()
+                    .map(|c| c.text.replace(['\t', '\r', '\n'], " "))
+                    .collect::<Vec<_>>()
+                    .join("\t")
+            })
+            .collect::<Vec<_>>()
+            .join("\r\n")
+    }
+}
+
+/// Computes `cols + 1` pixel X boundaries for a table given relative column weights.
+pub fn compute_table_col_edges(weights: &[f32], left: i32, total_width: i32) -> Vec<i32> {
+    let cols = weights.len().max(1);
+    let safe_w = total_width.max(cols as i32 * 16);
+    let sum: f32 = if weights.is_empty() {
+        1.0
+    } else {
+        weights
+            .iter()
+            .map(|&w| if w.is_finite() && w > 0.0 { w } else { 1.0 })
+            .sum::<f32>()
+            .max(0.01)
+    };
+
+    let mut edges = Vec::with_capacity(cols + 1);
+    edges.push(left);
+    let mut acc = 0.0f32;
+    for i in 0..cols.saturating_sub(1) {
+        let w = weights.get(i).copied().filter(|x| x.is_finite() && *x > 0.0).unwrap_or(1.0);
+        acc += w;
+        let x = left + ((acc / sum) * safe_w as f32).round() as i32;
+        edges.push(x);
+    }
+    edges.push(left + safe_w);
+
+    // Ensure strictly non-overlapping columns with a minimum sensible width.
+    let min_col = (safe_w / cols as i32).clamp(12, 24);
+    for i in 1..cols {
+        let lo = edges[i - 1] + min_col;
+        let hi = left + safe_w - ((cols - i) as i32) * min_col;
+        edges[i] = edges[i].clamp(lo, hi.max(lo));
+    }
+    edges
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StickyNoteData {
@@ -104,6 +384,8 @@ pub struct StickyNoteData {
     pub note_type: NoteType,
     #[serde(default)]
     pub todos: Vec<TodoItem>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub table: Option<TableData>,
     #[serde(default = "default_coord")]
     pub x: i32,
     #[serde(default = "default_coord")]
@@ -223,6 +505,7 @@ pub struct WindowCapabilities {
     pub can_open_menu: bool,
     pub show_resize_grip: bool,
     pub show_add_todo_button: bool,
+    pub show_add_table_row_button: bool,
 }
 
 impl WindowCapabilities {
@@ -239,6 +522,7 @@ impl WindowCapabilities {
             can_open_menu: unlocked,
             show_resize_grip: unlocked && expanded,
             show_add_todo_button: unlocked && expanded && note.note_type == NoteType::Todo,
+            show_add_table_row_button: unlocked && expanded && note.note_type == NoteType::Table,
         }
     }
 }
@@ -353,6 +637,13 @@ pub fn normalize_note(note: &mut StickyNoteData) {
             .and_then(|c| Rgb::from_hex(c).map(|r| r.to_hex()));
     }
 
+    if note.note_type == NoteType::Table && note.table.is_none() {
+        note.table = Some(TableData::default_starter());
+    }
+    if let Some(ref mut table) = note.table {
+        table.normalize();
+    }
+
     let utf16_len = note.content.encode_utf16().count();
     note.spans = normalize_spans(&note.spans, utf16_len);
 }
@@ -410,6 +701,7 @@ pub fn create_default_notes() -> Vec<StickyNoteData> {
                 TodoItem::new("双击标题可改名，双击已有待办文字可直接编辑", false),
                 TodoItem::new("点击末尾「+ 添加新待办事项」连续极速录入", false),
             ],
+            table: None,
             x: 80,
             y: 80,
             width: 480,
@@ -437,6 +729,7 @@ pub fn create_default_notes() -> Vec<StickyNoteData> {
             spans: Vec::new(),
             note_type: NoteType::Text,
             todos: Vec::new(),
+            table: None,
             x: 584,
             y: 80,
             width: 340,
@@ -464,6 +757,7 @@ pub fn create_default_notes() -> Vec<StickyNoteData> {
             spans: Vec::new(),
             note_type: NoteType::Text,
             todos: Vec::new(),
+            table: None,
             x: 80,
             y: 305,
             width: 480,
@@ -495,9 +789,11 @@ pub fn create_new_note(
     color_cursor: usize,
 ) -> StickyNoteData {
     let color = DARK_THEME_KEYS[color_cursor % DARK_THEME_KEYS.len()].to_string();
-    let (width, height) = match variant {
-        NoteVariant::Strip => (480, 185),
-        NoteVariant::Card => (330, 260),
+    let (width, height) = match (note_type, variant) {
+        (NoteType::Table, NoteVariant::Strip) => (480, 215),
+        (NoteType::Table, NoteVariant::Card) => (360, 260),
+        (_, NoteVariant::Strip) => (480, 185),
+        (_, NoteVariant::Card) => (330, 260),
     };
     let count = existing.len() as i32;
     let max_x = (primary_work_area.right - width - 40).max(primary_work_area.left + 20);
@@ -509,12 +805,18 @@ pub fn create_new_note(
 
     let title = match (note_type, variant) {
         (NoteType::Todo, _) => "待办任务清单",
+        (NoteType::Table, _) => "轻量表格便签",
         (NoteType::Text, NoteVariant::Strip) => "条状快捷便签",
         (NoteType::Text, NoteVariant::Card) => "桌面记事便签",
     };
     let content = match note_type {
-        NoteType::Todo => "",
+        NoteType::Todo | NoteType::Table => "",
         NoteType::Text => "在此记录灵感、待办、备忘事项...",
+    };
+    let table = if note_type == NoteType::Table {
+        Some(TableData::default_starter())
+    } else {
+        None
     };
 
     StickyNoteData {
@@ -524,6 +826,7 @@ pub fn create_new_note(
         spans: Vec::new(),
         note_type,
         todos: Vec::new(),
+        table,
         x,
         y,
         width,
@@ -976,5 +1279,41 @@ mod tests {
         assert_eq!(n.text_color.as_deref(), Some("#F8FAFC"));
         assert_eq!(n.accent_color.as_deref(), Some("#38BDF8"));
         assert!(n.has_custom_colors());
+    }
+
+    #[test]
+    fn table_note_normalizes_jagged_rows_and_handles_tsv_roundtrip() {
+        let json = r##"{
+            "version": 2,
+            "notes": [{
+                "type": "table",
+                "table": {
+                    "hasHeader": true,
+                    "rows": [
+                        [{"text": "A"}, {"text": "B", "color": "#ef4444", "highlight": "nope"}],
+                        [{"text": "1"}]
+                    ],
+                    "colWeights": [1.0]
+                }
+            }]
+        }"##;
+        let container = parse_container_tolerant(json).unwrap();
+        let table = container.notes[0].table.as_ref().unwrap();
+        assert_eq!(table.row_count(), 2);
+        assert_eq!(table.col_count(), 2);
+        assert_eq!(table.col_weights, vec![1.0, 1.0]);
+        assert_eq!(table.rows[0][1].color.as_deref(), Some("#EF4444"));
+        assert_eq!(table.rows[0][1].highlight, None);
+
+        let mut t = table.clone();
+        assert!(t.paste_tsv(1, 0, "X\tY\tZ\r\n10\t20\t30\r\n"));
+        assert_eq!(t.row_count(), 3);
+        assert_eq!(t.col_count(), 3);
+        assert_eq!(t.rows[1][2].text, "Z");
+        assert_eq!(t.rows[2][0].text, "10");
+        assert_eq!(t.to_tsv(), "A\tB\t\r\nX\tY\tZ\r\n10\t20\t30");
+
+        let edges = compute_table_col_edges(&[1.0, 2.0, 1.0], 10, 400);
+        assert_eq!(edges, vec![10, 110, 310, 410]);
     }
 }

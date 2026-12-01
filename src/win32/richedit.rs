@@ -4,10 +4,13 @@ use std::ptr;
 
 use windows_sys::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows_sys::Win32::System::DataExchange::{
-    CloseClipboard, GetClipboardData, IsClipboardFormatAvailable, OpenClipboard,
+    CloseClipboard, EmptyClipboard, GetClipboardData, IsClipboardFormatAvailable, OpenClipboard,
+    SetClipboardData,
 };
 use windows_sys::Win32::System::LibraryLoader::LoadLibraryW;
-use windows_sys::Win32::System::Memory::{GlobalLock, GlobalUnlock};
+use windows_sys::Win32::System::Memory::{
+    GlobalAlloc, GlobalFree, GlobalLock, GlobalUnlock, GMEM_MOVEABLE,
+};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     GetKeyState, VK_CONTROL, VK_INSERT, VK_MENU, VK_SHIFT,
 };
@@ -456,17 +459,17 @@ pub fn apply_theme_and_spans(
     }
 }
 
-/// Pastes only Unicode plain text from the clipboard, preventing foreign fonts/images/RTF.
-pub fn paste_plain_text(hwnd: HWND) {
+/// Reads Unicode plain text (`CF_UNICODETEXT`) from the Windows clipboard.
+pub fn read_clipboard_text(hwnd: HWND) -> Option<String> {
     if hwnd.is_null() {
-        return;
+        return None;
     }
     unsafe {
         if IsClipboardFormatAvailable(CF_UNICODETEXT) == 0 {
-            return;
+            return None;
         }
         if OpenClipboard(hwnd) == 0 {
-            return;
+            return None;
         }
         let handle = GetClipboardData(CF_UNICODETEXT);
         let text = if !handle.is_null() {
@@ -487,9 +490,49 @@ pub fn paste_plain_text(hwnd: HWND) {
             None
         };
         CloseClipboard();
+        text
+    }
+}
 
-        if let Some(plain) = text {
-            let wide = to_wide(&plain);
+/// Writes Unicode plain text (`CF_UNICODETEXT`) to the Windows clipboard.
+pub fn write_clipboard_text(hwnd: HWND, text: &str) -> bool {
+    if hwnd.is_null() {
+        return false;
+    }
+    let wide = to_wide(text);
+    let byte_len = wide.len() * std::mem::size_of::<u16>();
+    unsafe {
+        if OpenClipboard(hwnd) == 0 {
+            return false;
+        }
+        EmptyClipboard();
+        let hmem = GlobalAlloc(GMEM_MOVEABLE, byte_len);
+        if hmem.is_null() {
+            CloseClipboard();
+            return false;
+        }
+        let dst = GlobalLock(hmem) as *mut u16;
+        if dst.is_null() {
+            GlobalFree(hmem);
+            CloseClipboard();
+            return false;
+        }
+        ptr::copy_nonoverlapping(wide.as_ptr(), dst, wide.len());
+        GlobalUnlock(hmem);
+        let ok = !SetClipboardData(CF_UNICODETEXT, hmem).is_null();
+        if !ok {
+            GlobalFree(hmem);
+        }
+        CloseClipboard();
+        ok
+    }
+}
+
+/// Pastes only Unicode plain text from the clipboard, preventing foreign fonts/images/RTF.
+pub fn paste_plain_text(hwnd: HWND) {
+    if let Some(plain) = read_clipboard_text(hwnd) {
+        let wide = to_wide(&plain);
+        unsafe {
             SendMessageW(hwnd, EM_REPLACESEL, 1, wide.as_ptr() as isize);
         }
     }

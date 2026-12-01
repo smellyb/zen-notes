@@ -66,6 +66,7 @@ const TRAY_CMD_OPEN_DIR: u32 = 3007;
 const TRAY_CMD_EXPORT: u32 = 3008;
 const TRAY_CMD_IMPORT: u32 = 3009;
 const TRAY_CMD_EXIT: u32 = 3010;
+const TRAY_CMD_NEW_TABLE: u32 = 3011;
 
 struct AppState {
     hinstance: HINSTANCE,
@@ -537,6 +538,7 @@ fn show_tray_menu(host_hwnd: HWND) {
 
         add(TRAY_CMD_NEW_STRIP, "+ 新建长条便签 (Ctrl+Alt+N)", false);
         add(TRAY_CMD_NEW_TODO, "+ 新建待办便签", false);
+        add(TRAY_CMD_NEW_TABLE, "+ 新建表格便签", false);
         add(TRAY_CMD_NEW_CARD, "+ 新建卡片便签", false);
         AppendMenuW(menu, MF_SEPARATOR, 0, ptr::null());
         add(TRAY_CMD_TOGGLE_HIDE, "显示 / 隐藏全部便签 (Ctrl+Alt+H)", false);
@@ -565,6 +567,7 @@ fn show_tray_menu(host_hwnd: HWND) {
     match cmd {
         TRAY_CMD_NEW_STRIP => create_new_sticky(host_hwnd, NoteVariant::Strip, NoteType::Text),
         TRAY_CMD_NEW_TODO => create_new_sticky(host_hwnd, NoteVariant::Strip, NoteType::Todo),
+        TRAY_CMD_NEW_TABLE => create_new_sticky(host_hwnd, NoteVariant::Strip, NoteType::Table),
         TRAY_CMD_NEW_CARD => create_new_sticky(host_hwnd, NoteVariant::Card, NoteType::Text),
         TRAY_CMD_TOGGLE_HIDE => toggle_visibility_all(host_hwnd),
         TRAY_CMD_TOGGLE_LOCK => toggle_lock_all_windows(host_hwnd),

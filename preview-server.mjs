@@ -428,6 +428,117 @@ const HTML = `<!doctype html>
       height: 215px;
     }
 
+    .table-wrap {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .table-scroll {
+      max-height: 176px;
+      overflow-y: auto;
+      border-radius: 5px;
+      scrollbar-width: thin;
+      scrollbar-color: rgba(148, 163, 184, 0.35) transparent;
+    }
+
+    .sticky-note.is-card .table-scroll {
+      max-height: 224px;
+    }
+
+    .sticky-table {
+      width: 100%;
+      border-collapse: collapse;
+      table-layout: fixed;
+      font-size: 12px;
+    }
+
+    .sticky-table th,
+    .sticky-table td {
+      position: relative;
+      height: 27px;
+      padding: 0 7px;
+      text-align: left;
+      vertical-align: middle;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      cursor: text;
+      user-select: none;
+    }
+
+    .sticky-table thead th {
+      position: sticky;
+      top: 0;
+      z-index: 2;
+      font-weight: 600;
+    }
+
+    .table-cell-input {
+      width: 100%;
+      height: 23px;
+      border: 0;
+      outline: none;
+      background: transparent;
+      font: inherit;
+      padding: 0;
+    }
+
+    .col-resizer {
+      position: absolute;
+      top: 0;
+      right: -3px;
+      width: 6px;
+      height: 100%;
+      cursor: col-resize;
+      z-index: 3;
+    }
+
+    .col-resizer:hover::after {
+      content: "";
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      left: 2px;
+      width: 2px;
+      background: var(--accent);
+    }
+
+    .table-footer {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding-top: 2px;
+    }
+
+    .table-footer-left {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .table-action-btn {
+      appearance: none;
+      border: 0;
+      background: transparent;
+      font-family: inherit;
+      font-size: 11.5px;
+      padding: 3px 8px;
+      border-radius: 5px;
+      cursor: pointer;
+      transition: background 120ms ease, color 120ms ease;
+    }
+
+    .table-action-btn:hover:not(:disabled) {
+      background: rgba(234, 179, 8, 0.14);
+    }
+
+    .table-action-btn:disabled {
+      opacity: 0.4;
+      cursor: default;
+    }
+
     .stage-hint {
       font-size: 12px;
       color: var(--ink-muted);
@@ -677,7 +788,7 @@ const HTML = `<!doctype html>
           </article>
 
           <p class="stage-hint">
-            支持双击标题改名、勾选/双击编辑待办、待办文字紧贴式荧光高亮，文本模式下支持 Ctrl + 滚轮缩放字号。
+            支持双击标题改名、待办勾选/编辑、文本 Ctrl + 滚轮缩放，以及轻量表格单元格点击编辑、Tab/Enter 跳格与列宽拖拽。
           </p>
         </div>
       </div>
@@ -689,6 +800,7 @@ const HTML = `<!doctype html>
             <div class="segmented" role="group" aria-label="内容模式">
               <button id="modeTodoBtn" type="button" aria-pressed="true">待办清单</button>
               <button id="modeTextBtn" type="button" aria-pressed="false">纯文本记事</button>
+              <button id="modeTableBtn" type="button" aria-pressed="false">轻量表格</button>
             </div>
             <button id="clearDoneBtn" class="btn-ghost" type="button">清理已完成</button>
           </div>
@@ -780,6 +892,8 @@ const HTML = `<!doctype html>
             <tr><td>Ctrl + Shift + H</td><td>文本便签中为选中内容切换荧光高亮</td></tr>
             <tr><td>Ctrl + 滚轮</td><td>文本便签按 0.5pt 缩放字号（7.5–20pt）</td></tr>
             <tr><td>Ctrl + 0</td><td>文本便签恢复默认字号（9.5pt）</td></tr>
+            <tr><td>Tab / Enter</td><td>轻量表格模式快速跳格与末尾自动增行</td></tr>
+            <tr><td>Ctrl + V (表格)</td><td>粘贴 Excel / TSV 多行多列自动填充</td></tr>
           </tbody>
         </table>
       </div>
@@ -905,15 +1019,58 @@ cargo build --release</pre>
           { id: 't1', text: '黑金黑曜石主题：原生 Win11 DWM 圆角与细边框', completed: true, color: null, highlight: null },
           { id: 't2', text: '支持独立自定义边框、背景、标题栏、文字与强调色', completed: false, color: null, highlight: '#00E5FF' },
           { id: 't3', text: '双击标题或待办文字直接行内编辑', completed: false, color: null, highlight: null }
-        ]
+        ],
+        table: {
+          hasHeader: true,
+          rows: [
+            [{ text: '项目', color: null, highlight: null }, { text: '状态', color: null, highlight: null }, { text: '备注', color: null, highlight: null }],
+            [{ text: '首页改版', color: null, highlight: null }, { text: '进行中', color: null, highlight: '#FFE066' }, { text: '周五评审', color: null, highlight: null }],
+            [{ text: '接口联调', color: null, highlight: null }, { text: '已完成', color: '#22C55E', highlight: null }, { text: '已回归测试', color: null, highlight: null }]
+          ],
+          colWeights: [1.1, 0.85, 1.25]
+        }
       };
     }
 
     let note = createInitialNote();
     let editingTitle = false;
     let editingTodoId = null;
+    let editingCell = null; // { r, c }
 
     const $ = id => document.getElementById(id);
+
+    function pasteTsvIntoTable(startRow, startCol, raw) {
+      const cleaned = raw.replace(/\\r\\n/g, '\\n').replace(/\\r/g, '\\n');
+      const lines = cleaned.split('\\n');
+      while (lines.length > 1 && lines[lines.length - 1] === '') lines.pop();
+      if (!lines.length) return;
+      const parsed = lines.map(l => l.split('\\t'));
+      const maxCols = Math.max(...parsed.map(r => r.length));
+      if (!maxCols) return;
+      const t = note.table;
+      const targetCols = Math.min(12, Math.max(t.rows[0].length, startCol + maxCols));
+      const targetRows = Math.min(50, Math.max(t.rows.length, startRow + parsed.length));
+      while (t.rows[0].length < targetCols) {
+        t.rows.forEach(row => row.push({ text: '', color: null, highlight: null }));
+        t.colWeights.push(1.0);
+      }
+      while (t.rows.length < targetRows) {
+        t.rows.push(Array.from({ length: targetCols }, () => ({ text: '', color: null, highlight: null })));
+      }
+      parsed.forEach((pRow, dr) => {
+        const r = startRow + dr;
+        if (r >= t.rows.length) return;
+        pRow.forEach((val, dc) => {
+          const c = startCol + dc;
+          if (c >= t.rows[r].length) return;
+          t.rows[r][c].text = val.trim();
+        });
+      });
+    }
+
+    function tableToTsv(t) {
+      return t.rows.map(row => row.map(c => c.text.replace(/[\\t\\r\\n]/g, ' ')).join('\\t')).join('\\r\\n');
+    }
 
     function render() {
       const { theme, showBorder } = resolveTheme(note);
@@ -972,12 +1129,16 @@ cargo build --release</pre>
         const pct = Math.round((doneCount / totalCount) * 100);
         stats.textContent = doneCount + '/' + totalCount + ' (' + pct + '%)';
         stats.style.color = contrastingText(theme.header, theme.subText);
+      } else if (note.type === 'table' && note.table) {
+        stats.textContent = note.table.rows.length + '×' + (note.table.rows[0] ? note.table.rows[0].length : 0);
+        stats.style.color = contrastingText(theme.header, theme.subText);
       } else {
         stats.textContent = '';
       }
 
       const btnAdd = $('btnAddTodo');
-      btnAdd.style.display = (note.type === 'todo' && !note.isLocked && !note.isCollapsed) ? 'inline-flex' : 'none';
+      btnAdd.style.display = ((note.type === 'todo' || note.type === 'table') && !note.isLocked && !note.isCollapsed) ? 'inline-flex' : 'none';
+      btnAdd.title = note.type === 'table' ? '新增一行表格' : '添加新待办事项';
       btnAdd.style.color = headerFg;
 
       const btnCollapse = $('btnCollapse');
@@ -1108,6 +1269,235 @@ cargo build --release</pre>
             addRow.appendChild(inp);
             body.appendChild(addRow);
           }
+        } else if (note.type === 'table') {
+          const t = note.table;
+          const cols = t.rows[0] ? t.rows[0].length : 0;
+          const totalW = t.colWeights.reduce((a, b) => a + b, 0) || 1;
+          const gridCol = blend(theme.background, theme.text, 0.16);
+          const headerBg = blend(theme.header, theme.background, 0.32);
+          const headerBottom = blend(gridCol, theme.accent, 0.35);
+          const zebraBg = blend(theme.background, theme.text, 0.035);
+
+          const wrap = document.createElement('div');
+          wrap.className = 'table-wrap';
+
+          const scroll = document.createElement('div');
+          scroll.className = 'table-scroll';
+          scroll.style.border = '1px solid ' + gridCol;
+
+          const tableEl = document.createElement('table');
+          tableEl.className = 'sticky-table';
+
+          const colgroup = document.createElement('colgroup');
+          for (let c = 0; c < cols; c++) {
+            const colEl = document.createElement('col');
+            colEl.style.width = ((t.colWeights[c] / totalW) * 100).toFixed(2) + '%';
+            colgroup.appendChild(colEl);
+          }
+          tableEl.appendChild(colgroup);
+
+          const buildRow = (rIdx, isHeaderRow) => {
+            const tr = document.createElement('tr');
+            const rowBase = isHeaderRow
+              ? headerBg
+              : ((rIdx - (t.hasHeader ? 1 : 0)) % 2 === 1 ? zebraBg : theme.background);
+
+            t.rows[rIdx].forEach((cell, cIdx) => {
+              const td = document.createElement(isHeaderRow ? 'th' : 'td');
+              const isEditing = !note.isLocked && editingCell && editingCell.r === rIdx && editingCell.c === cIdx;
+              const cellBg = cell.highlight || rowBase;
+              td.style.background = cellBg;
+              td.style.borderBottom = '1px solid ' + (isHeaderRow ? headerBottom : gridCol);
+              if (cIdx + 1 < cols) td.style.borderRight = '1px solid ' + gridCol;
+              if (isEditing) td.style.boxShadow = 'inset 0 0 0 1.5px ' + theme.accent;
+
+              const fg = cell.color || contrastingText(cellBg, theme.text);
+              td.style.color = fg;
+
+              if (isEditing) {
+                const inp = document.createElement('input');
+                inp.className = 'table-cell-input';
+                inp.value = cell.text;
+                inp.style.color = contrastingText(cellBg, fg);
+                inp.setAttribute('aria-label', '编辑第 ' + (rIdx + 1) + ' 行第 ' + (cIdx + 1) + ' 列');
+                let settled = false;
+                const commit = (nextNav) => {
+                  if (settled) return;
+                  settled = true;
+                  cell.text = inp.value.trim();
+                  if (nextNav === 'down') {
+                    if (rIdx + 1 < t.rows.length) {
+                      editingCell = { r: rIdx + 1, c: cIdx };
+                    } else if (t.rows.length < 50) {
+                      t.rows.push(Array.from({ length: cols }, () => ({ text: '', color: null, highlight: null })));
+                      editingCell = { r: t.rows.length - 1, c: cIdx };
+                    } else {
+                      editingCell = null;
+                    }
+                  } else if (nextNav === 'next') {
+                    if (cIdx + 1 < cols) {
+                      editingCell = { r: rIdx, c: cIdx + 1 };
+                    } else if (rIdx + 1 < t.rows.length) {
+                      editingCell = { r: rIdx + 1, c: 0 };
+                    } else if (t.rows.length < 50) {
+                      t.rows.push(Array.from({ length: cols }, () => ({ text: '', color: null, highlight: null })));
+                      editingCell = { r: t.rows.length - 1, c: 0 };
+                    } else {
+                      editingCell = null;
+                    }
+                  } else if (nextNav === 'prev') {
+                    if (cIdx > 0) editingCell = { r: rIdx, c: cIdx - 1 };
+                    else if (rIdx > 0) editingCell = { r: rIdx - 1, c: cols - 1 };
+                    else editingCell = null;
+                  } else {
+                    editingCell = null;
+                  }
+                  render();
+                };
+                inp.addEventListener('blur', () => commit(null));
+                inp.addEventListener('keydown', e => {
+                  if (e.key === 'Enter') { e.preventDefault(); commit('down'); }
+                  else if (e.key === 'Tab') { e.preventDefault(); commit(e.shiftKey ? 'prev' : 'next'); }
+                  else if (e.key === 'Escape') { settled = true; editingCell = null; render(); }
+                });
+                inp.addEventListener('paste', e => {
+                  const text = e.clipboardData ? e.clipboardData.getData('text/plain') : '';
+                  if (text && (text.includes('\\t') || text.includes('\\n'))) {
+                    e.preventDefault();
+                    settled = true;
+                    editingCell = null;
+                    pasteTsvIntoTable(rIdx, cIdx, text);
+                    render();
+                  }
+                });
+                td.appendChild(inp);
+                queueMicrotask(() => { inp.focus(); inp.select(); });
+              } else {
+                td.textContent = cell.text;
+                td.title = note.isLocked ? cell.text : '点击编辑 · Tab/Enter 跳格';
+                td.addEventListener('click', () => {
+                  if (!note.isLocked) {
+                    editingCell = { r: rIdx, c: cIdx };
+                    render();
+                  }
+                });
+              }
+
+              if (!note.isLocked && cIdx + 1 < cols) {
+                const resizer = document.createElement('span');
+                resizer.className = 'col-resizer';
+                resizer.title = '拖拽调整列宽 · 双击重置等宽';
+                resizer.addEventListener('click', e => e.stopPropagation());
+                resizer.addEventListener('dblclick', e => {
+                  e.stopPropagation();
+                  t.colWeights = Array.from({ length: cols }, () => 1.0);
+                  render();
+                });
+                resizer.addEventListener('mousedown', e => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  const startX = e.clientX;
+                  const startL = t.colWeights[cIdx];
+                  const startR = t.colWeights[cIdx + 1];
+                  const pairSum = startL + startR;
+                  const tablePx = tableEl.getBoundingClientRect().width || 400;
+                  const totalWeight = t.colWeights.reduce((a, b) => a + b, 0) || 1;
+                  const onMove = ev => {
+                    const dw = ((ev.clientX - startX) / tablePx) * totalWeight;
+                    const minW = Math.min(0.25, pairSum * 0.4);
+                    const nextL = Math.max(minW, Math.min(pairSum - minW, startL + dw));
+                    t.colWeights[cIdx] = Number(nextL.toFixed(3));
+                    t.colWeights[cIdx + 1] = Number((pairSum - nextL).toFixed(3));
+                    render();
+                  };
+                  const onUp = () => {
+                    window.removeEventListener('mousemove', onMove);
+                    window.removeEventListener('mouseup', onUp);
+                  };
+                  window.addEventListener('mousemove', onMove);
+                  window.addEventListener('mouseup', onUp);
+                });
+                td.appendChild(resizer);
+              }
+
+              tr.appendChild(td);
+            });
+            return tr;
+          };
+
+          if (t.hasHeader && t.rows.length > 0) {
+            const thead = document.createElement('thead');
+            thead.appendChild(buildRow(0, true));
+            tableEl.appendChild(thead);
+          }
+
+          const tbody = document.createElement('tbody');
+          const startRow = t.hasHeader ? 1 : 0;
+          for (let r = startRow; r < t.rows.length; r++) {
+            tbody.appendChild(buildRow(r, false));
+          }
+          tableEl.appendChild(tbody);
+          scroll.appendChild(tableEl);
+          wrap.appendChild(scroll);
+
+          if (!note.isLocked) {
+            const footer = document.createElement('div');
+            footer.className = 'table-footer';
+
+            const left = document.createElement('div');
+            left.className = 'table-footer-left';
+
+            const addRowBtn = document.createElement('button');
+            addRowBtn.type = 'button';
+            addRowBtn.className = 'table-action-btn';
+            addRowBtn.textContent = '+ 新增行';
+            addRowBtn.disabled = t.rows.length >= 50;
+            addRowBtn.style.color = theme.subText;
+            addRowBtn.addEventListener('click', () => {
+              if (t.rows.length >= 50) return;
+              t.rows.push(Array.from({ length: cols }, () => ({ text: '', color: null, highlight: null })));
+              editingCell = { r: t.rows.length - 1, c: 0 };
+              render();
+            });
+
+            const addColBtn = document.createElement('button');
+            addColBtn.type = 'button';
+            addColBtn.className = 'table-action-btn';
+            addColBtn.textContent = '+ 新增列';
+            addColBtn.disabled = cols >= 12;
+            addColBtn.style.color = theme.subText;
+            addColBtn.addEventListener('click', () => {
+              if (cols >= 12) return;
+              t.rows.forEach((row, idx) => {
+                row.push({ text: idx === 0 && t.hasHeader ? '列' + (cols + 1) : '', color: null, highlight: null });
+              });
+              t.colWeights.push(1.0);
+              editingCell = { r: 0, c: cols };
+              render();
+            });
+
+            left.appendChild(addRowBtn);
+            left.appendChild(addColBtn);
+
+            const copyTsvBtn = document.createElement('button');
+            copyTsvBtn.type = 'button';
+            copyTsvBtn.className = 'table-action-btn';
+            copyTsvBtn.textContent = '复制 TSV';
+            copyTsvBtn.style.color = theme.subText;
+            copyTsvBtn.addEventListener('click', async () => {
+              try {
+                await navigator.clipboard.writeText(tableToTsv(t));
+                copyTsvBtn.textContent = '已复制';
+                setTimeout(() => { copyTsvBtn.textContent = '复制 TSV'; }, 1200);
+              } catch {}
+            });
+
+            footer.appendChild(left);
+            footer.appendChild(copyTsvBtn);
+            wrap.appendChild(footer);
+          }
+
+          body.appendChild(wrap);
         } else {
           const ta = document.createElement('textarea');
           ta.className = 'note-textarea';
@@ -1137,8 +1527,18 @@ cargo build --release</pre>
       // Sync inspector controls
       $('modeTodoBtn').setAttribute('aria-pressed', String(note.type === 'todo'));
       $('modeTextBtn').setAttribute('aria-pressed', String(note.type === 'text'));
-      $('clearDoneBtn').disabled = note.type !== 'todo' || doneCount === 0;
-      $('clearDoneBtn').textContent = doneCount > 0 ? '清理已完成 (' + doneCount + ')' : '清理已完成';
+      $('modeTableBtn').setAttribute('aria-pressed', String(note.type === 'table'));
+
+      const ctxBtn = $('clearDoneBtn');
+      if (note.type === 'table') {
+        ctxBtn.disabled = false;
+        ctxBtn.textContent = note.table.hasHeader ? '表头：已固定' : '表头：已关闭';
+        ctxBtn.setAttribute('aria-pressed', String(note.table.hasHeader));
+      } else {
+        ctxBtn.disabled = note.type !== 'todo' || doneCount === 0;
+        ctxBtn.textContent = doneCount > 0 ? '清理已完成 (' + doneCount + ')' : '清理已完成';
+        ctxBtn.removeAttribute('aria-pressed');
+      }
 
       const hasCustom = Boolean(note.backgroundColor || note.headerColor || note.borderColor || note.textColor || note.accentColor);
       $('resetColorsBtn').disabled = !hasCustom;
@@ -1181,6 +1581,7 @@ cargo build --release</pre>
       if (note.textColor) exported.textColor = note.textColor;
       if (note.accentColor) exported.accentColor = note.accentColor;
       if (note.type === 'todo') exported.todos = note.todos;
+      else if (note.type === 'table') exported.table = note.table;
       else exported.content = note.content;
 
       $('jsonPreview').textContent = JSON.stringify({ version: 2, notes: [exported] }, null, 2);
@@ -1217,18 +1618,35 @@ cargo build --release</pre>
 
     // Wire events
     $('btnAddTodo').addEventListener('click', () => {
+      if (note.type === 'table' && !note.isLocked) {
+        const cols = note.table.rows[0] ? note.table.rows[0].length : 3;
+        if (note.table.rows.length < 50) {
+          note.table.rows.push(Array.from({ length: cols }, () => ({ text: '', color: null, highlight: null })));
+          editingCell = { r: note.table.rows.length - 1, c: 0 };
+          render();
+        }
+        return;
+      }
       const inp = $('newTodoInput');
       if (inp) inp.focus();
     });
     $('btnCollapse').addEventListener('click', () => { if (!note.isLocked) { note.isCollapsed = !note.isCollapsed; render(); } });
     $('btnVariant').addEventListener('click', () => { if (!note.isLocked && !note.isCollapsed) { note.variant = note.variant === 'strip' ? 'card' : 'strip'; render(); } });
-    $('btnLock').addEventListener('click', () => { note.isLocked = !note.isLocked; editingTitle = false; editingTodoId = null; render(); });
+    $('btnLock').addEventListener('click', () => { note.isLocked = !note.isLocked; editingTitle = false; editingTodoId = null; editingCell = null; render(); });
     $('btnPin').addEventListener('click', () => { note.isPinned = !note.isPinned; render(); });
 
-    $('modeTodoBtn').addEventListener('click', () => { note.type = 'todo'; render(); });
-    $('modeTextBtn').addEventListener('click', () => { note.type = 'text'; render(); });
-    $('clearDoneBtn').addEventListener('click', () => { note.todos = note.todos.filter(t => !t.completed); render(); });
-    $('resetDemoBtn').addEventListener('click', () => { note = createInitialNote(); editingTitle = false; editingTodoId = null; render(); });
+    $('modeTodoBtn').addEventListener('click', () => { note.type = 'todo'; editingCell = null; render(); });
+    $('modeTextBtn').addEventListener('click', () => { note.type = 'text'; editingCell = null; render(); });
+    $('modeTableBtn').addEventListener('click', () => { note.type = 'table'; editingTodoId = null; render(); });
+    $('clearDoneBtn').addEventListener('click', () => {
+      if (note.type === 'table') {
+        note.table.hasHeader = !note.table.hasHeader;
+      } else {
+        note.todos = note.todos.filter(t => !t.completed);
+      }
+      render();
+    });
+    $('resetDemoBtn').addEventListener('click', () => { note = createInitialNote(); editingTitle = false; editingTodoId = null; editingCell = null; render(); });
 
     $('borderColorPicker').addEventListener('input', e => { note.borderColor = e.target.value.toUpperCase(); render(); });
     $('borderNoneBtn').addEventListener('click', () => { note.borderColor = note.borderColor === 'none' ? null : 'none'; render(); });

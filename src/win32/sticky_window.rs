@@ -6,13 +6,14 @@ use windows_sys::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, POINT, RE
 use windows_sys::Win32::Graphics::Gdi::{
     BeginPaint, BitBlt, ClientToScreen, CreateCompatibleBitmap, CreateCompatibleDC, CreatePen,
     CreateSolidBrush, DeleteDC, DeleteObject, DrawTextW, Ellipse, EndPaint, FillRect,
-    GetStockObject, IntersectClipRect, InvalidateRect, LineTo, MoveToEx, RestoreDC, RoundRect,
-    SaveDC, ScreenToClient, SelectObject, SetBkColor, SetBkMode, SetTextColor, DT_CALCRECT,
-    DT_CENTER, DT_END_ELLIPSIS, DT_LEFT, DT_NOPREFIX, DT_RIGHT, DT_SINGLELINE, DT_VCENTER, HBRUSH,
-    HDC, HFONT, NULL_BRUSH, PAINTSTRUCT, PS_SOLID, SRCCOPY, TRANSPARENT,
+    GetStockObject, IntersectClipRect, InvalidateRect, LineTo, MoveToEx, Rectangle, RestoreDC,
+    RoundRect, SaveDC, ScreenToClient, SelectObject, SetBkColor, SetBkMode, SetTextColor,
+    DT_CALCRECT, DT_CENTER, DT_END_ELLIPSIS, DT_LEFT, DT_NOPREFIX, DT_RIGHT, DT_SINGLELINE,
+    DT_VCENTER, HBRUSH, HDC, HFONT, NULL_BRUSH, PAINTSTRUCT, PS_SOLID, SRCCOPY, TRANSPARENT,
 };
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-    ReleaseCapture, SetFocus, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT, VK_ESCAPE, VK_RETURN,
+    GetKeyState, ReleaseCapture, SetCapture, SetFocus, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT,
+    VK_CONTROL, VK_ESCAPE, VK_MENU, VK_RETURN, VK_SHIFT, VK_TAB,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CallWindowProcW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu,
@@ -24,18 +25,20 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     HWND_TOPMOST, IDC_ARROW, IDC_HAND, IDC_SIZEALL, IDC_SIZENESW, IDC_SIZENS, IDC_SIZENWSE,
     IDC_SIZEWE, LWA_ALPHA, MF_CHECKED, MF_GRAYED, MF_POPUP, MF_SEPARATOR, MF_STRING,
     SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SW_HIDE, SW_SHOW, SW_SHOWNA,
-    TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON, WM_ACTIVATE, WM_CLOSE, WM_COMMAND,
-    WM_CTLCOLOREDIT, WM_DPICHANGED, WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN,
-    WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_MOVE, WM_NCDESTROY, WM_NCHITTEST, WM_NCLBUTTONDOWN, WM_PAINT,
-    WM_RBUTTONUP, WM_SETCURSOR, WM_SETFONT, WM_SIZE, WM_TIMER, WNDCLASSEXW, WNDPROC, WS_CHILD,
-    WS_CLIPCHILDREN, WS_CLIPSIBLINGS, WS_DISABLED, WS_EX_LAYERED, WS_EX_NOACTIVATE,
-    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP, WS_VISIBLE,
+    TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON, WM_ACTIVATE, WM_CAPTURECHANGED, WM_CHAR,
+    WM_CLOSE, WM_COMMAND, WM_CTLCOLOREDIT, WM_DPICHANGED, WM_ERASEBKGND, WM_KEYDOWN,
+    WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_MOVE,
+    WM_NCDESTROY, WM_NCHITTEST, WM_NCLBUTTONDOWN, WM_PAINT, WM_PASTE, WM_RBUTTONUP, WM_SETCURSOR,
+    WM_SETFONT, WM_SIZE, WM_TIMER, WNDCLASSEXW, WNDPROC, WS_CHILD, WS_CLIPCHILDREN,
+    WS_CLIPSIBLINGS, WS_DISABLED, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+    WS_EX_TOPMOST, WS_POPUP, WS_VISIBLE,
 };
 
 use crate::model::{
-    apply_span_edit, min_dimensions, normalize_font_size, normalize_opacity, now_millis,
-    rebase_spans_after_text_change, selection_has_highlight, todo_stats, NoteType, NoteVariant,
-    SpanEdit, StickyNoteData, TodoItem, WindowCapabilities, DEFAULT_FONT_SIZE,
+    apply_span_edit, compute_table_col_edges, min_dimensions, normalize_font_size,
+    normalize_opacity, now_millis, rebase_spans_after_text_change, selection_has_highlight,
+    todo_stats, NoteType, NoteVariant, SpanEdit, StickyNoteData, TableData, TodoItem,
+    WindowCapabilities, DEFAULT_FONT_SIZE, MAX_TABLE_COLS, MAX_TABLE_ROWS,
 };
 use crate::theme::{
     resolve_note_theme, resolve_todo_colors, NoteTheme, Rgb, BACKGROUND_PRESETS, BORDER_NONE_VALUE,
@@ -47,9 +50,9 @@ use crate::win32::dpi::{
 };
 use crate::win32::richedit::{
     apply_theme_and_spans, create_richedit_control, get_selection, get_text_scroll_info,
-    paste_plain_text, read_text, select_all, set_richedit_readonly, write_text_and_spans,
-    WM_RICHEDIT_CONTEXT_MENU, WM_RICHEDIT_SCROLLED, WM_RICHEDIT_TOGGLE_HIGHLIGHT,
-    WM_RICHEDIT_ZOOM, WM_RICHEDIT_ZOOM_RESET,
+    paste_plain_text, read_clipboard_text, read_text, select_all, set_richedit_readonly,
+    write_clipboard_text, write_text_and_spans, WM_RICHEDIT_CONTEXT_MENU, WM_RICHEDIT_SCROLLED,
+    WM_RICHEDIT_TOGGLE_HIGHLIGHT, WM_RICHEDIT_ZOOM, WM_RICHEDIT_ZOOM_RESET,
 };
 use crate::win32::system::{confirm_question, pick_color_dialog};
 use crate::win32::{
@@ -72,6 +75,10 @@ const WM_INLINE_EDIT_COMMIT: u32 =
     windows_sys::Win32::UI::WindowsAndMessaging::WM_APP + 30;
 const WM_INLINE_EDIT_CANCEL: u32 =
     windows_sys::Win32::UI::WindowsAndMessaging::WM_APP + 31;
+const WM_INLINE_EDIT_NAV: u32 =
+    windows_sys::Win32::UI::WindowsAndMessaging::WM_APP + 32;
+const WM_INLINE_EDIT_PASTE_TSV: u32 =
+    windows_sys::Win32::UI::WindowsAndMessaging::WM_APP + 33;
 
 // Menu command IDs
 const CMD_RENAME: u32 = 1001;
@@ -80,6 +87,11 @@ const CMD_MODE_TEXT: u32 = 1003;
 const CMD_MODE_TODO: u32 = 1004;
 const CMD_DELETE_NOTE: u32 = 1005;
 const CMD_CLEAR_COMPLETED_TODOS: u32 = 1006;
+const CMD_MODE_TABLE: u32 = 1007;
+const CMD_TABLE_ADD_ROW: u32 = 1008;
+const CMD_TABLE_ADD_COL: u32 = 1009;
+const CMD_TABLE_TOGGLE_HEADER: u32 = 1010;
+const CMD_TABLE_COPY_TSV: u32 = 1011;
 
 const CMD_HIGHLIGHT_BASE: u32 = 1100;
 const CMD_HIGHLIGHT_CLEAR: u32 = 1150;
@@ -127,8 +139,28 @@ const CMD_TODO_EDIT_TEXT: u32 = 2270;
 const CMD_TODO_DELETE: u32 = 2271;
 const CMD_TODO_CLEAR_COMPLETED: u32 = 2272;
 
+const CMD_CELL_EDIT: u32 = 2301;
+const CMD_CELL_INSERT_ROW_ABOVE: u32 = 2302;
+const CMD_CELL_INSERT_ROW_BELOW: u32 = 2303;
+const CMD_CELL_DELETE_ROW: u32 = 2304;
+const CMD_CELL_INSERT_COL_LEFT: u32 = 2305;
+const CMD_CELL_INSERT_COL_RIGHT: u32 = 2306;
+const CMD_CELL_DELETE_COL: u32 = 2307;
+const CMD_CELL_TOGGLE_HEADER: u32 = 2308;
+const CMD_CELL_RESET_WIDTHS: u32 = 2309;
+const CMD_CELL_PASTE_TSV: u32 = 2310;
+const CMD_CELL_COPY_TSV: u32 = 2311;
+const CMD_CELL_FONT_DEFAULT: u32 = 2320;
+const CMD_CELL_FONT_BASE: u32 = 2321;
+const CMD_CELL_FONT_CUSTOM: u32 = 2360;
+const CMD_CELL_HL_BASE: u32 = 2370;
+const CMD_CELL_HL_CLEAR: u32 = 2390;
+const CMD_CELL_CLEAR_FORMAT: u32 = 2391;
+
 const HEADER_HEIGHT_LOGICAL: i32 = 36;
 const TODO_ROW_HEIGHT_LOGICAL: i32 = 28;
+const TABLE_ROW_HEIGHT_LOGICAL: i32 = 26;
+const TABLE_FOOTER_HEIGHT_LOGICAL: i32 = 24;
 const RESIZE_BORDER_LOGICAL: i32 = 6;
 const CONTENT_PAD_X_LOGICAL: i32 = 12;
 const CONTENT_PAD_Y_LOGICAL: i32 = 8;
@@ -163,11 +195,29 @@ enum InlineEditMode {
     Title,
     NewTodo,
     EditTodo(usize),
+    EditTableCell(usize, usize),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TableFooterAction {
+    AddRow,
+    AddCol,
+}
+
+#[derive(Clone, Copy)]
+struct ColDragState {
+    col_idx: usize,
+    start_x: i32,
+    left_w: f32,
+    right_w: f32,
+    total_px: i32,
+    total_weight: f32,
 }
 
 struct InlineEditSubclass {
     prev_proc: isize,
     parent: HWND,
+    is_table_cell: bool,
 }
 
 struct FontSet {
@@ -176,6 +226,8 @@ struct FontSet {
     stats: HFONT,
     todo: HFONT,
     todo_done: HFONT,
+    table_header: HFONT,
+    table_cell: HFONT,
     hint: HFONT,
 }
 
@@ -187,6 +239,8 @@ impl FontSet {
             stats: create_ui_font(8.5, true, false, dpi),
             todo: create_ui_font(9.0, false, false, dpi),
             todo_done: create_ui_font(9.0, false, true, dpi),
+            table_header: create_ui_font(8.8, true, false, dpi),
+            table_cell: create_ui_font(8.8, false, false, dpi),
             hint: create_ui_font(8.5, false, false, dpi),
         }
     }
@@ -199,6 +253,8 @@ impl FontSet {
                 self.stats,
                 self.todo,
                 self.todo_done,
+                self.table_header,
+                self.table_cell,
                 self.hint,
             ] {
                 if !f.is_null() {
@@ -211,6 +267,8 @@ impl FontSet {
         self.stats = ptr::null_mut();
         self.todo = ptr::null_mut();
         self.todo_done = ptr::null_mut();
+        self.table_header = ptr::null_mut();
+        self.table_cell = ptr::null_mut();
         self.hint = ptr::null_mut();
     }
 }
@@ -234,10 +292,15 @@ pub struct StickyWindowState {
     hovered_todo_row: Option<usize>,
     hovered_todo_checkbox: Option<usize>,
     hovered_todo_delete: Option<usize>,
+    hovered_table_cell: Option<(usize, usize)>,
+    hovered_table_action: Option<TableFooterAction>,
+    hovered_col_divider: Option<usize>,
+    dragging_col_divider: Option<ColDragState>,
     tooltip_hwnd: HWND,
     tooltip_for_btn: Option<HeaderButtonId>,
     tracking_mouse: bool,
     todo_scroll_y: i32,
+    table_scroll_y: i32,
     last_highlight_hex: String,
 }
 
@@ -258,17 +321,48 @@ impl StickyWindowState {
         }
     }
 
+    fn inline_edit_colors(&self) -> (Rgb, Rgb) {
+        let (theme, _) = resolve_effective_theme(&self.note);
+        match self.inline_edit_mode {
+            Some(InlineEditMode::Title) => {
+                (contrasting_text_on(theme.header, theme.text), theme.header)
+            }
+            Some(InlineEditMode::EditTableCell(r, c)) => {
+                let table = self.note.table.as_ref();
+                let has_header = table.is_some_and(|t| t.has_header);
+                let is_header = r == 0 && has_header;
+                let start_scroll = if has_header { 1 } else { 0 };
+                let base_bg = if is_header {
+                    theme.header.blend(theme.background, 0.32)
+                } else if r.saturating_sub(start_scroll) % 2 == 1 {
+                    theme.background.blend(theme.text, 0.035)
+                } else {
+                    theme.background
+                };
+                if let Some(cell) = table.and_then(|t| t.rows.get(r)).and_then(|row| row.get(c)) {
+                    let (fg, hl) = resolve_todo_colors(
+                        false,
+                        cell.color.as_deref(),
+                        cell.highlight.as_deref(),
+                        &theme,
+                    );
+                    let bg = hl.unwrap_or(base_bg);
+                    (contrasting_text_on(bg, fg), bg)
+                } else {
+                    (contrasting_text_on(base_bg, theme.text), base_bg)
+                }
+            }
+            _ => (contrasting_text_on(theme.background, theme.text), theme.background),
+        }
+    }
+
     fn rebuild_inline_brush(&mut self) {
         if !self.inline_edit_bg_brush.is_null() {
             unsafe {
                 DeleteObject(self.inline_edit_bg_brush);
             }
         }
-        let (theme, _) = resolve_effective_theme(&self.note);
-        let bg = match self.inline_edit_mode {
-            Some(InlineEditMode::Title) => theme.header,
-            _ => theme.background,
-        };
+        let (_, bg) = self.inline_edit_colors();
         self.inline_edit_bg_brush = unsafe { CreateSolidBrush(bg.to_colorref()) };
     }
 }
@@ -417,10 +511,15 @@ pub fn create_sticky_window(
         hovered_todo_row: None,
         hovered_todo_checkbox: None,
         hovered_todo_delete: None,
+        hovered_table_cell: None,
+        hovered_table_action: None,
+        hovered_col_divider: None,
+        dragging_col_divider: None,
         tooltip_hwnd: ptr::null_mut(),
         tooltip_for_btn: None,
         tracking_mouse: false,
         todo_scroll_y: 0,
+        table_scroll_y: 0,
         last_highlight_hex: HIGHLIGHT_COLORS[0].rgb.to_hex(),
     });
 
@@ -509,6 +608,17 @@ pub fn begin_quick_edit(hwnd: HWND) {
     }
     match note_type {
         NoteType::Todo => start_inline_edit(hwnd, InlineEditMode::NewTodo),
+        NoteType::Table => {
+            let start_row = with_state(hwnd, |st| {
+                st.note
+                    .table
+                    .as_ref()
+                    .map(|t| if t.has_header && t.row_count() > 1 { 1 } else { 0 })
+                    .unwrap_or(0)
+            })
+            .unwrap_or(0);
+            start_inline_edit(hwnd, InlineEditMode::EditTableCell(start_row, 0));
+        }
         NoteType::Text => {
             unsafe {
                 SetFocus(richedit);
@@ -671,6 +781,8 @@ fn layout_children(hwnd: HWND, dpi: u32, use_dwm: bool) {
         st.header_buttons = compute_header_buttons(&st.note, w, dpi);
         let max_scroll = compute_max_todo_scroll(&st.note, h, dpi);
         st.todo_scroll_y = st.todo_scroll_y.clamp(0, max_scroll);
+        let max_table_scroll = compute_max_table_scroll(&st.note, h, dpi);
+        st.table_scroll_y = st.table_scroll_y.clamp(0, max_table_scroll);
         (st.richedit_hwnd, st.note.is_collapsed, st.note.note_type)
     });
 
@@ -708,7 +820,7 @@ fn compute_header_buttons(note: &StickyNoteData, client_w: i32, dpi: u32) -> Vec
         (HeaderButtonId::Variant, scale_px(36, dpi)),
         (HeaderButtonId::Collapse, scale_px(22, dpi)),
     ];
-    if caps.show_add_todo_button {
+    if caps.show_add_todo_button || caps.show_add_table_row_button {
         items.push((HeaderButtonId::AddTodo, scale_px(22, dpi)));
     }
 
@@ -738,6 +850,88 @@ fn compute_max_todo_scroll(note: &StickyNoteData, client_h: i32, dpi: u32) -> i3
     let extra_rows = if note.is_locked { 0 } else { 1 };
     let total_h = (note.todos.len() as i32 + extra_rows) * row_h;
     (total_h - viewport_h).max(0)
+}
+
+struct TableMetrics {
+    table_left: i32,
+    table_right: i32,
+    body_top: i32,
+    body_bottom: i32,
+    scroll_top: i32,
+    row_h: i32,
+    footer_h: i32,
+    start_scroll_row: usize,
+    max_scroll: i32,
+    col_edges: Vec<i32>,
+}
+
+fn compute_max_table_scroll(note: &StickyNoteData, client_h: i32, dpi: u32) -> i32 {
+    let Some(table) = note.table.as_ref() else {
+        return 0;
+    };
+    let header_h = scale_px(HEADER_HEIGHT_LOGICAL, dpi);
+    let pad_top = scale_px(CONTENT_PAD_Y_LOGICAL, dpi);
+    let body_top = header_h + pad_top;
+    let body_bottom = (client_h - scale_px(12, dpi)).max(body_top + 1);
+    let row_h = scale_px(TABLE_ROW_HEIGHT_LOGICAL, dpi);
+    let pinned_h = if table.has_header && table.row_count() > 0 {
+        row_h
+    } else {
+        0
+    };
+    let scroll_rows = if table.has_header {
+        table.row_count().saturating_sub(1)
+    } else {
+        table.row_count()
+    };
+    let footer_h = if note.is_locked {
+        0
+    } else {
+        scale_px(TABLE_FOOTER_HEIGHT_LOGICAL, dpi)
+    };
+    let viewport_h = (body_bottom - (body_top + pinned_h)).max(1);
+    let total_h = scroll_rows as i32 * row_h + footer_h;
+    (total_h - viewport_h).max(0)
+}
+
+fn compute_table_metrics(
+    note: &StickyNoteData,
+    table: &TableData,
+    client_w: i32,
+    client_h: i32,
+    dpi: u32,
+) -> TableMetrics {
+    let header_h = scale_px(HEADER_HEIGHT_LOGICAL, dpi);
+    let pad_x = scale_px(CONTENT_PAD_X_LOGICAL, dpi);
+    let pad_top = scale_px(CONTENT_PAD_Y_LOGICAL, dpi);
+    let body_top = header_h + pad_top;
+    let body_bottom = (client_h - scale_px(12, dpi)).max(body_top + 1);
+    let row_h = scale_px(TABLE_ROW_HEIGHT_LOGICAL, dpi);
+    let has_pinned = table.has_header && table.row_count() > 0;
+    let scroll_top = body_top + if has_pinned { row_h } else { 0 };
+    let footer_h = if note.is_locked {
+        0
+    } else {
+        scale_px(TABLE_FOOTER_HEIGHT_LOGICAL, dpi)
+    };
+    let max_scroll = compute_max_table_scroll(note, client_h, dpi);
+    let scrollbar_reserve = if max_scroll > 0 { scale_px(8, dpi) } else { 0 };
+    let table_left = pad_x;
+    let table_right = (client_w - pad_x - scrollbar_reserve).max(table_left + 40);
+    let col_edges = compute_table_col_edges(&table.col_weights, table_left, table_right - table_left);
+
+    TableMetrics {
+        table_left,
+        table_right,
+        body_top,
+        body_bottom,
+        scroll_top,
+        row_h,
+        footer_h,
+        start_scroll_row: if has_pinned { 1 } else { 0 },
+        max_scroll,
+        col_edges,
+    }
 }
 
 fn pt_in_rect(r: RECT, x: i32, y: i32) -> bool {
@@ -834,7 +1028,7 @@ unsafe fn draw_sticky_contents(hdc: HDC, st: &StickyWindowState, w: i32, h: i32)
             HeaderButtonId::Collapse => caps.can_collapse,
             HeaderButtonId::Variant => caps.can_toggle_variant,
             HeaderButtonId::More => caps.can_open_menu,
-            HeaderButtonId::AddTodo => caps.show_add_todo_button,
+            HeaderButtonId::AddTodo => caps.show_add_todo_button || caps.show_add_table_row_button,
             HeaderButtonId::Lock | HeaderButtonId::Pin => true,
         };
 
@@ -912,31 +1106,45 @@ unsafe fn draw_sticky_contents(hdc: HDC, st: &StickyWindowState, w: i32, h: i32)
         );
     }
 
-    // 4. Todo progress stats in header
+    // 4. Todo progress or Table dimension stats in header
     let mut title_right = buttons_left - scale_px(6, dpi);
-    if st.note.note_type == NoteType::Todo {
-        let (_, _, _, stats_text) = todo_stats(&st.note.todos);
-        if !stats_text.is_empty() {
-            SelectObject(hdc, st.fonts.stats);
-            let stats_fg = contrasting_text_on(theme.header, theme.sub_text);
-            SetTextColor(hdc, stats_fg.to_colorref());
-            let stats_w = scale_px(76, dpi);
-            let mut stats_rc = RECT {
-                left: (title_right - stats_w).max(scale_px(80, dpi)),
-                top: 0,
-                right: title_right,
-                bottom: header_h,
-            };
-            let wide = to_wide(&stats_text);
-            DrawTextW(
-                hdc,
-                wide.as_ptr(),
-                -1,
-                &mut stats_rc,
-                DT_RIGHT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
-            );
-            title_right = stats_rc.left - scale_px(6, dpi);
+    let header_stats = match st.note.note_type {
+        NoteType::Todo => {
+            let (_, _, _, s) = todo_stats(&st.note.todos);
+            s
         }
+        NoteType::Table => st
+            .note
+            .table
+            .as_ref()
+            .map(|t| format!("{}×{}", t.row_count(), t.col_count()))
+            .unwrap_or_default(),
+        NoteType::Text => String::new(),
+    };
+    if !header_stats.is_empty() {
+        SelectObject(hdc, st.fonts.stats);
+        let stats_fg = contrasting_text_on(theme.header, theme.sub_text);
+        SetTextColor(hdc, stats_fg.to_colorref());
+        let stats_w = if st.note.note_type == NoteType::Table {
+            scale_px(44, dpi)
+        } else {
+            scale_px(76, dpi)
+        };
+        let mut stats_rc = RECT {
+            left: (title_right - stats_w).max(scale_px(80, dpi)),
+            top: 0,
+            right: title_right,
+            bottom: header_h,
+        };
+        let wide = to_wide(&header_stats);
+        DrawTextW(
+            hdc,
+            wide.as_ptr(),
+            -1,
+            &mut stats_rc,
+            DT_RIGHT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
+        );
+        title_right = stats_rc.left - scale_px(6, dpi);
     }
 
     // 5. Title text (unless currently editing title inline)
@@ -964,10 +1172,11 @@ unsafe fn draw_sticky_contents(hdc: HDC, st: &StickyWindowState, w: i32, h: i32)
         );
     }
 
-    // 6. Body: Todo list or subtle text-mode scrollbar thumb
+    // 6. Body: Todo list, lightweight Table, or subtle text-mode scrollbar thumb
     if !st.note.is_collapsed {
         match st.note.note_type {
             NoteType::Todo => draw_todo_list(hdc, st, w, h),
+            NoteType::Table => draw_table(hdc, st, w, h),
             NoteType::Text => draw_text_scrollbar(hdc, st, w, h),
         }
     }
@@ -1360,6 +1569,339 @@ fn invalidate_text_scrollbar(hwnd: HWND) {
     }
 }
 
+struct TablePalette {
+    grid: Rgb,
+    header_bg: Rgb,
+    header_bottom: Rgb,
+    zebra_bg: Rgb,
+    background: Rgb,
+    text: Rgb,
+    accent: Rgb,
+}
+
+fn table_footer_button_rects(
+    m: &TableMetrics,
+    table: &TableData,
+    scroll_y: i32,
+    dpi: u32,
+) -> (RECT, RECT) {
+    let scroll_rows = table.row_count().saturating_sub(m.start_scroll_row) as i32;
+    let footer_top = m.scroll_top + scroll_rows * m.row_h - scroll_y + scale_px(3, dpi);
+    let btn_h = (m.footer_h - scale_px(4, dpi)).max(16);
+    let btn_w = scale_px(62, dpi);
+    let gap = scale_px(8, dpi);
+    let add_row_rc = RECT {
+        left: m.table_left,
+        top: footer_top,
+        right: (m.table_left + btn_w).min(m.table_right),
+        bottom: footer_top + btn_h,
+    };
+    let add_col_rc = RECT {
+        left: add_row_rc.right + gap,
+        top: footer_top,
+        right: (add_row_rc.right + gap + btn_w).min(m.table_right),
+        bottom: footer_top + btn_h,
+    };
+    (add_row_rc, add_col_rc)
+}
+
+unsafe fn draw_table_row(
+    hdc: HDC,
+    st: &StickyWindowState,
+    table: &TableData,
+    m: &TableMetrics,
+    pal: &TablePalette,
+    row_idx: usize,
+    y: i32,
+) {
+    let dpi = st.dpi;
+    let cols = table.col_count();
+    let is_header_row = table.has_header && row_idx == 0;
+    let row_base_bg = if is_header_row {
+        pal.header_bg
+    } else if (row_idx.saturating_sub(m.start_scroll_row)) % 2 == 1 {
+        pal.zebra_bg
+    } else {
+        pal.background
+    };
+
+    let pad_cell_x = scale_px(7, dpi);
+    let grid_pen = CreatePen(PS_SOLID, 1, pal.grid.to_colorref());
+    let bottom_pen = if is_header_row {
+        CreatePen(PS_SOLID, 1, pal.header_bottom.to_colorref())
+    } else {
+        ptr::null_mut()
+    };
+
+    for c in 0..cols {
+        let x0 = m.col_edges[c];
+        let x1 = m.col_edges[c + 1];
+        let cell = &table.rows[row_idx][c];
+        let is_editing = st.inline_edit_mode == Some(InlineEditMode::EditTableCell(row_idx, c));
+        let is_hovered = !st.note.is_locked
+            && st.dragging_col_divider.is_none()
+            && st.hovered_table_cell == Some((row_idx, c));
+
+        let cell_bg = if let Some(hl) = cell.highlight.as_deref().and_then(Rgb::from_hex) {
+            hl
+        } else if is_hovered && !is_editing {
+            row_base_bg.blend(pal.text, 0.08)
+        } else {
+            row_base_bg
+        };
+
+        if cell_bg != pal.background {
+            let cell_rc = RECT {
+                left: x0,
+                top: y,
+                right: x1,
+                bottom: y + m.row_h,
+            };
+            let brush = CreateSolidBrush(cell_bg.to_colorref());
+            FillRect(hdc, &cell_rc, brush);
+            DeleteObject(brush);
+        }
+
+        if is_editing {
+            let focus_pen = CreatePen(PS_SOLID, scale_px(1, dpi).max(1), pal.accent.to_colorref());
+            let old_p = SelectObject(hdc, focus_pen);
+            let old_b = SelectObject(hdc, GetStockObject(NULL_BRUSH));
+            Rectangle(hdc, x0 + 1, y + 1, x1, y + m.row_h);
+            SelectObject(hdc, old_b);
+            SelectObject(hdc, old_p);
+            DeleteObject(focus_pen);
+        } else if !cell.text.is_empty() {
+            SelectObject(
+                hdc,
+                if is_header_row {
+                    st.fonts.table_header
+                } else {
+                    st.fonts.table_cell
+                },
+            );
+            let fg = if let Some(custom_fg) = cell.color.as_deref().and_then(Rgb::from_hex) {
+                custom_fg
+            } else {
+                contrasting_text_on(cell_bg, pal.text)
+            };
+            SetTextColor(hdc, fg.to_colorref());
+            let mut text_rc = RECT {
+                left: x0 + pad_cell_x,
+                top: y,
+                right: (x1 - pad_cell_x).max(x0 + pad_cell_x),
+                bottom: y + m.row_h,
+            };
+            let wide = to_wide(&cell.text);
+            DrawTextW(
+                hdc,
+                wide.as_ptr(),
+                -1,
+                &mut text_rc,
+                DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX,
+            );
+        }
+
+        if c + 1 < cols {
+            let old_p = SelectObject(hdc, grid_pen);
+            MoveToEx(hdc, x1, y, ptr::null_mut());
+            LineTo(hdc, x1, y + m.row_h);
+            SelectObject(hdc, old_p);
+        }
+    }
+
+    let active_bottom_pen = if !bottom_pen.is_null() {
+        bottom_pen
+    } else {
+        grid_pen
+    };
+    let old_p = SelectObject(hdc, active_bottom_pen);
+    MoveToEx(hdc, m.table_left, y + m.row_h - 1, ptr::null_mut());
+    LineTo(hdc, m.table_right, y + m.row_h - 1);
+    SelectObject(hdc, old_p);
+
+    DeleteObject(grid_pen);
+    if !bottom_pen.is_null() {
+        DeleteObject(bottom_pen);
+    }
+}
+
+unsafe fn draw_table(hdc: HDC, st: &StickyWindowState, w: i32, h: i32) {
+    let Some(table) = st.note.table.as_ref() else {
+        return;
+    };
+    let (theme, _) = resolve_effective_theme(&st.note);
+    let dpi = st.dpi;
+    let m = compute_table_metrics(&st.note, table, w, h, dpi);
+
+    let grid_col = theme.background.blend(theme.text, 0.16);
+    let header_bg = theme.header.blend(theme.background, 0.32);
+    let pal = TablePalette {
+        grid: grid_col,
+        header_bg,
+        header_bottom: grid_col.blend(theme.accent, 0.35),
+        zebra_bg: theme.background.blend(theme.text, 0.035),
+        background: theme.background,
+        text: theme.text,
+        accent: theme.accent,
+    };
+
+    let scroll_rows = table.row_count().saturating_sub(m.start_scroll_row) as i32;
+    let visible_table_bottom = (m.scroll_top + scroll_rows * m.row_h - st.table_scroll_y)
+        .min(m.body_bottom)
+        .max(m.body_top);
+
+    // 1. Scrollable data rows + quick footer buttons
+    let saved_dc = SaveDC(hdc);
+    IntersectClipRect(hdc, m.table_left, m.scroll_top, m.table_right + 1, m.body_bottom);
+
+    for r in m.start_scroll_row..table.row_count() {
+        let y = m.scroll_top + (r - m.start_scroll_row) as i32 * m.row_h - st.table_scroll_y;
+        if y + m.row_h < m.scroll_top || y > m.body_bottom {
+            continue;
+        }
+        draw_table_row(hdc, st, table, &m, &pal, r, y);
+    }
+
+    if !st.note.is_locked {
+        let (add_row_rc, add_col_rc) = table_footer_button_rects(&m, table, st.table_scroll_y, dpi);
+        let actions = [
+            (
+                TableFooterAction::AddRow,
+                add_row_rc,
+                "+ 新增行",
+                table.row_count() < MAX_TABLE_ROWS,
+            ),
+            (
+                TableFooterAction::AddCol,
+                add_col_rc,
+                "+ 新增列",
+                table.col_count() < MAX_TABLE_COLS,
+            ),
+        ];
+        SelectObject(hdc, st.fonts.hint);
+        for (action, btn_rc, label, enabled) in actions {
+            if !enabled || btn_rc.bottom < m.scroll_top || btn_rc.top > m.body_bottom {
+                continue;
+            }
+            let hovered = st.hovered_table_action == Some(action);
+            if hovered {
+                let bg = theme.background.blend(theme.accent, 0.14);
+                let hb = CreateSolidBrush(bg.to_colorref());
+                let hp = CreatePen(PS_SOLID, 1, bg.to_colorref());
+                let ob = SelectObject(hdc, hb);
+                let op = SelectObject(hdc, hp);
+                let rad = scale_px(5, dpi);
+                RoundRect(hdc, btn_rc.left, btn_rc.top, btn_rc.right, btn_rc.bottom, rad, rad);
+                SelectObject(hdc, ob);
+                SelectObject(hdc, op);
+                DeleteObject(hb);
+                DeleteObject(hp);
+                SetTextColor(hdc, theme.accent.to_colorref());
+            } else {
+                SetTextColor(hdc, theme.sub_text.to_colorref());
+            }
+            let mut trc = btn_rc;
+            let wide = to_wide(label);
+            DrawTextW(
+                hdc,
+                wide.as_ptr(),
+                -1,
+                &mut trc,
+                DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
+            );
+        }
+    }
+
+    RestoreDC(hdc, saved_dc);
+
+    // 2. Pinned header row (when has_header is enabled)
+    if m.start_scroll_row == 1 && !table.rows.is_empty() {
+        let saved_hdr = SaveDC(hdc);
+        IntersectClipRect(
+            hdc,
+            m.table_left,
+            m.body_top,
+            m.table_right + 1,
+            m.scroll_top.min(m.body_bottom),
+        );
+        draw_table_row(hdc, st, table, &m, &pal, 0, m.body_top);
+        RestoreDC(hdc, saved_hdr);
+    }
+
+    // 3. Clean outer table frame (top, left, right)
+    if visible_table_bottom > m.body_top {
+        let frame_pen = CreatePen(PS_SOLID, 1, pal.grid.to_colorref());
+        let old_p = SelectObject(hdc, frame_pen);
+        // Top border
+        MoveToEx(hdc, m.table_left, m.body_top, ptr::null_mut());
+        LineTo(hdc, m.table_right, m.body_top);
+        // Left border
+        MoveToEx(hdc, m.table_left, m.body_top, ptr::null_mut());
+        LineTo(hdc, m.table_left, visible_table_bottom);
+        // Right border
+        MoveToEx(hdc, m.table_right - 1, m.body_top, ptr::null_mut());
+        LineTo(hdc, m.table_right - 1, visible_table_bottom);
+        SelectObject(hdc, old_p);
+        DeleteObject(frame_pen);
+
+        // 4. Tactile column-divider highlight when hovering or dragging
+        if !st.note.is_locked {
+            if let Some(div_idx) = st
+                .dragging_col_divider
+                .map(|d| d.col_idx)
+                .or(st.hovered_col_divider)
+            {
+                if div_idx + 1 < m.col_edges.len().saturating_sub(1) {
+                    let div_x = m.col_edges[div_idx + 1];
+                    let div_w = scale_px(2, dpi).max(2);
+                    let div_pen = CreatePen(PS_SOLID, div_w, theme.accent.to_colorref());
+                    let old_p = SelectObject(hdc, div_pen);
+                    MoveToEx(hdc, div_x, m.body_top, ptr::null_mut());
+                    LineTo(hdc, div_x, visible_table_bottom);
+                    SelectObject(hdc, old_p);
+                    DeleteObject(div_pen);
+                }
+            }
+        }
+    }
+
+    // 5. Sleek minimal scrollbar thumb when table exceeds viewport height
+    if m.max_scroll > 0 {
+        let viewport_h = (m.body_bottom - m.scroll_top).max(1);
+        let total_h = viewport_h + m.max_scroll;
+        let track_top = m.scroll_top + scale_px(2, dpi);
+        let track_bottom = m.body_bottom - scale_px(4, dpi);
+        let track_h = (track_bottom - track_top).max(12);
+        let thumb_h = ((viewport_h as i64 * track_h as i64 / total_h as i64) as i32)
+            .clamp(scale_px(20, dpi), track_h);
+        let travel = (track_h - thumb_h).max(0);
+        let thumb_y =
+            track_top + ((st.table_scroll_y as i64 * travel as i64) / m.max_scroll as i64) as i32;
+        let thumb_w = scale_px(4, dpi).max(3);
+        let thumb_right = w - scale_px(4, dpi);
+        let thumb_left = thumb_right - thumb_w;
+
+        let thumb_col = theme.sub_text.blend(theme.background, 0.48);
+        let tb = CreateSolidBrush(thumb_col.to_colorref());
+        let tp = CreatePen(PS_SOLID, 1, thumb_col.to_colorref());
+        let ob = SelectObject(hdc, tb);
+        let op = SelectObject(hdc, tp);
+        RoundRect(
+            hdc,
+            thumb_left,
+            thumb_y,
+            thumb_right,
+            thumb_y + thumb_h,
+            thumb_w,
+            thumb_w,
+        );
+        SelectObject(hdc, ob);
+        SelectObject(hdc, op);
+        DeleteObject(tb);
+        DeleteObject(tp);
+    }
+}
+
 fn start_inline_edit(hwnd: HWND, mode: InlineEditMode) {
     finish_inline_edit(hwnd, true, false);
 
@@ -1374,7 +1916,11 @@ fn start_inline_edit(hwnd: HWND, mode: InlineEditMode) {
         let caps = WindowCapabilities::from_note(&st.note);
         match mode {
             InlineEditMode::Title if !caps.can_edit_title => return None,
-            InlineEditMode::NewTodo | InlineEditMode::EditTodo(_) if !caps.can_edit_body => {
+            InlineEditMode::NewTodo
+            | InlineEditMode::EditTodo(_)
+            | InlineEditMode::EditTableCell(_, _)
+                if !caps.can_edit_body =>
+            {
                 return None
             }
             _ => {}
@@ -1438,6 +1984,46 @@ fn start_inline_edit(hwnd: HWND, mode: InlineEditMode) {
                     None,
                 )
             }
+            InlineEditMode::EditTableCell(r, c) => {
+                let table = st.note.table.as_ref()?;
+                let cell = table.rows.get(r)?.get(c)?;
+                let m = compute_table_metrics(&st.note, table, w, h, dpi);
+                if r >= m.start_scroll_row {
+                    let rel_top = (r - m.start_scroll_row) as i32 * m.row_h;
+                    let rel_bottom = rel_top + m.row_h;
+                    let viewport_h = (m.body_bottom - m.scroll_top).max(m.row_h);
+                    if rel_top < st.table_scroll_y {
+                        st.table_scroll_y = rel_top.clamp(0, m.max_scroll);
+                    } else if rel_bottom > st.table_scroll_y + viewport_h {
+                        st.table_scroll_y = (rel_bottom - viewport_h).clamp(0, m.max_scroll);
+                    }
+                }
+                let y = if r < m.start_scroll_row {
+                    m.body_top
+                } else {
+                    m.scroll_top + (r - m.start_scroll_row) as i32 * m.row_h - st.table_scroll_y
+                };
+                let x0 = *m.col_edges.get(c)?;
+                let x1 = *m.col_edges.get(c + 1)?;
+                let inset_x = scale_px(4, dpi);
+                let inset_y = scale_px(3, dpi);
+                let font = if table.has_header && r == 0 {
+                    st.fonts.table_header
+                } else {
+                    st.fonts.table_cell
+                };
+                (
+                    RECT {
+                        left: x0 + inset_x,
+                        top: y + inset_y,
+                        right: (x1 - inset_x).max(x0 + inset_x + 16),
+                        bottom: (y + m.row_h - inset_y).max(y + inset_y + 14),
+                    },
+                    cell.text.clone(),
+                    font,
+                    None,
+                )
+            }
         };
 
         st.inline_edit_mode = Some(mode);
@@ -1450,6 +2036,8 @@ fn start_inline_edit(hwnd: HWND, mode: InlineEditMode) {
         return;
     };
 
+    let is_table_cell = matches!(mode, InlineEditMode::EditTableCell(_, _));
+    let min_edit_w = if is_table_cell { 20 } else { 40 };
     let class_name = to_wide("EDIT");
     let text_w = to_wide(&initial_text);
     let edit_hwnd = unsafe {
@@ -1460,8 +2048,8 @@ fn start_inline_edit(hwnd: HWND, mode: InlineEditMode) {
             WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL as u32,
             rect.left,
             rect.top,
-            (rect.right - rect.left).max(40),
-            (rect.bottom - rect.top).max(18),
+            (rect.right - rect.left).max(min_edit_w),
+            (rect.bottom - rect.top).max(16),
             hwnd,
             CTRL_ID_INLINE_EDIT as HMENU,
             hinstance,
@@ -1486,6 +2074,7 @@ fn start_inline_edit(hwnd: HWND, mode: InlineEditMode) {
         let sub = Box::new(InlineEditSubclass {
             prev_proc: prev,
             parent: hwnd,
+            is_table_cell,
         });
         set_window_user_data(edit_hwnd, Box::into_raw(sub) as isize);
         SendMessageW(edit_hwnd, 0x00B1, 0, -1); // EM_SETSEL select all
@@ -1558,6 +2147,20 @@ fn finish_inline_edit(hwnd: HWND, commit: bool, continue_adding: bool) {
                     }
                 }
             }
+            InlineEditMode::EditTableCell(r, c) => {
+                if let Some(cell) = st
+                    .note
+                    .table
+                    .as_mut()
+                    .and_then(|t| t.rows.get_mut(r))
+                    .and_then(|row| row.get_mut(c))
+                {
+                    if cell.text != trimmed {
+                        cell.text = trimmed.to_string();
+                        changed = true;
+                    }
+                }
+            }
         });
     }
 
@@ -1574,6 +2177,117 @@ fn finish_inline_edit(hwnd: HWND, commit: bool, continue_adding: bool) {
     }
 }
 
+/// Commits the active table cell editor and moves focus via Enter (1), Tab (2), or Shift+Tab (3).
+fn finish_inline_edit_and_nav(hwnd: HWND, nav_dir: usize) {
+    let prev_mode = with_state(hwnd, |st| st.inline_edit_mode).flatten();
+    finish_inline_edit(hwnd, true, false);
+
+    let Some(InlineEditMode::EditTableCell(r, c)) = prev_mode else {
+        return;
+    };
+
+    let nav_res = with_state_mut(hwnd, |st| {
+        let table = st.note.table.as_mut()?;
+        let rows = table.row_count();
+        let cols = table.col_count();
+        if rows == 0 || cols == 0 {
+            return None;
+        }
+        let mut appended = false;
+        let next = match nav_dir {
+            1 => {
+                // Enter: move down one row; auto-append a new row at the bottom
+                if r + 1 < rows {
+                    Some((r + 1, c))
+                } else if table.insert_row(rows) {
+                    appended = true;
+                    Some((rows, c))
+                } else {
+                    None
+                }
+            }
+            2 => {
+                // Tab: move right, wrap to next row, or auto-append row at the very last cell
+                if c + 1 < cols {
+                    Some((r, c + 1))
+                } else if r + 1 < rows {
+                    Some((r + 1, 0))
+                } else if table.insert_row(rows) {
+                    appended = true;
+                    Some((rows, 0))
+                } else {
+                    None
+                }
+            }
+            3 => {
+                // Shift+Tab: move left, wrapping to previous row's last column
+                if c > 0 {
+                    Some((r, c - 1))
+                } else if r > 0 {
+                    Some((r - 1, cols - 1))
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        };
+        Some((next, appended))
+    })
+    .flatten();
+
+    if let Some((next_cell, appended)) = nav_res {
+        if appended {
+            mark_changed(hwnd);
+        }
+        if let Some((nr, nc)) = next_cell {
+            start_inline_edit(hwnd, InlineEditMode::EditTableCell(nr, nc));
+        }
+    }
+}
+
+fn paste_tsv_into_active_cell(hwnd: HWND) {
+    let mode = with_state(hwnd, |st| st.inline_edit_mode).flatten();
+    let Some(InlineEditMode::EditTableCell(r, c)) = mode else {
+        return;
+    };
+    let Some(tsv) = read_clipboard_text(hwnd) else {
+        return;
+    };
+    finish_inline_edit(hwnd, false, false);
+    paste_tsv_at_cell(hwnd, r, c, &tsv);
+}
+
+fn paste_tsv_at_cell(hwnd: HWND, row: usize, col: usize, tsv: &str) {
+    let mut rc: RECT = unsafe { zeroed() };
+    unsafe {
+        GetClientRect(hwnd, &mut rc);
+    }
+    let h = rc.bottom - rc.top;
+    let changed = with_state_mut(hwnd, |st| {
+        let caps = WindowCapabilities::from_note(&st.note);
+        if !caps.can_edit_body || st.note.note_type != NoteType::Table {
+            return false;
+        }
+        let Some(table) = st.note.table.as_mut() else {
+            return false;
+        };
+        let ok = table.paste_tsv(row, col, tsv);
+        if ok {
+            let max_scroll = compute_max_table_scroll(&st.note, h, st.dpi);
+            st.table_scroll_y = st.table_scroll_y.clamp(0, max_scroll);
+        }
+        ok
+    })
+    .unwrap_or(false);
+
+    if changed {
+        mark_changed(hwnd);
+        unsafe {
+            InvalidateRect(hwnd, ptr::null(), 0);
+        }
+    }
+}
+
 unsafe extern "system" fn inline_edit_subclass_proc(
     hwnd: HWND,
     msg: u32,
@@ -1587,15 +2301,49 @@ unsafe extern "system" fn inline_edit_subclass_proc(
     let state = &*ptr;
     let prev: WNDPROC = std::mem::transmute(state.prev_proc);
     let parent = state.parent;
+    let is_table_cell = state.is_table_cell;
 
     match msg {
         WM_KEYDOWN => {
             let vk = wparam as u16;
             if vk == VK_RETURN {
-                PostMessageW(parent, WM_INLINE_EDIT_COMMIT, 1, 0);
+                if is_table_cell {
+                    PostMessageW(parent, WM_INLINE_EDIT_NAV, 1, 0);
+                } else {
+                    PostMessageW(parent, WM_INLINE_EDIT_COMMIT, 1, 0);
+                }
+                return 0;
+            } else if vk == VK_TAB && is_table_cell {
+                let shift = (GetKeyState(VK_SHIFT as i32) as u16 & 0x8000) != 0;
+                PostMessageW(parent, WM_INLINE_EDIT_NAV, if shift { 3 } else { 2 }, 0);
                 return 0;
             } else if vk == VK_ESCAPE {
                 PostMessageW(parent, WM_INLINE_EDIT_CANCEL, 0, 0);
+                return 0;
+            } else if is_table_cell && vk == b'V' as u16 {
+                let ctrl = (GetKeyState(VK_CONTROL as i32) as u16 & 0x8000) != 0;
+                let alt = (GetKeyState(VK_MENU as i32) as u16 & 0x8000) != 0;
+                if ctrl
+                    && !alt
+                    && read_clipboard_text(parent)
+                        .is_some_and(|clip| clip.contains('\t') || clip.contains('\n'))
+                {
+                    PostMessageW(parent, WM_INLINE_EDIT_PASTE_TSV, 0, 0);
+                    return 0;
+                }
+            }
+        }
+        WM_PASTE if is_table_cell => {
+            if read_clipboard_text(parent)
+                .is_some_and(|clip| clip.contains('\t') || clip.contains('\n'))
+            {
+                PostMessageW(parent, WM_INLINE_EDIT_PASTE_TSV, 0, 0);
+                return 0;
+            }
+        }
+        WM_CHAR => {
+            let ch = wparam as u32;
+            if ch == 0x0D || ch == 0x1B || (is_table_cell && ch == 0x09) {
                 return 0;
             }
         }
@@ -1898,6 +2646,90 @@ unsafe fn build_text_format_submenus(parent: HMENU, can_format: bool, has_sel: b
     );
 }
 
+fn add_table_row_and_edit(hwnd: HWND) {
+    commit_active_inline_edit(hwnd);
+    let new_row = with_state_mut(hwnd, |st| {
+        let caps = WindowCapabilities::from_note(&st.note);
+        if !caps.can_edit_body || st.note.note_type != NoteType::Table {
+            return None;
+        }
+        let table = st.note.table.get_or_insert_with(TableData::default_starter);
+        let idx = table.row_count();
+        if table.insert_row(idx) {
+            Some(idx)
+        } else {
+            None
+        }
+    })
+    .flatten();
+
+    if let Some(row_idx) = new_row {
+        mark_changed(hwnd);
+        start_inline_edit(hwnd, InlineEditMode::EditTableCell(row_idx, 0));
+    }
+}
+
+fn add_table_col(hwnd: HWND) {
+    commit_active_inline_edit(hwnd);
+    let new_col = with_state_mut(hwnd, |st| {
+        let caps = WindowCapabilities::from_note(&st.note);
+        if !caps.can_edit_body || st.note.note_type != NoteType::Table {
+            return None;
+        }
+        let table = st.note.table.get_or_insert_with(TableData::default_starter);
+        let idx = table.col_count();
+        if table.insert_col(idx) {
+            Some(idx)
+        } else {
+            None
+        }
+    })
+    .flatten();
+
+    if let Some(col_idx) = new_col {
+        mark_changed(hwnd);
+        start_inline_edit(hwnd, InlineEditMode::EditTableCell(0, col_idx));
+    }
+}
+
+fn toggle_table_header(hwnd: HWND) {
+    commit_active_inline_edit(hwnd);
+    let mut rc: RECT = unsafe { zeroed() };
+    unsafe {
+        GetClientRect(hwnd, &mut rc);
+    }
+    let h = rc.bottom - rc.top;
+    let changed = with_state_mut(hwnd, |st| {
+        let caps = WindowCapabilities::from_note(&st.note);
+        if !caps.can_edit_body || st.note.note_type != NoteType::Table {
+            return false;
+        }
+        if let Some(table) = st.note.table.as_mut() {
+            table.has_header = !table.has_header;
+            let max_scroll = compute_max_table_scroll(&st.note, h, st.dpi);
+            st.table_scroll_y = st.table_scroll_y.clamp(0, max_scroll);
+            true
+        } else {
+            false
+        }
+    })
+    .unwrap_or(false);
+
+    if changed {
+        mark_changed(hwnd);
+        unsafe {
+            InvalidateRect(hwnd, ptr::null(), 0);
+        }
+    }
+}
+
+fn copy_table_tsv(hwnd: HWND) {
+    commit_active_inline_edit(hwnd);
+    if let Some(tsv) = with_state(hwnd, |st| st.note.table.as_ref().map(|t| t.to_tsv())).flatten() {
+        let _ = write_clipboard_text(hwnd, &tsv);
+    }
+}
+
 fn show_more_menu(hwnd: HWND, anchor: POINT) {
     let info = with_state(hwnd, |st| {
         let caps = WindowCapabilities::from_note(&st.note);
@@ -1910,6 +2742,12 @@ fn show_more_menu(hwnd: HWND, anchor: POINT) {
             (0, 0)
         };
         let completed_count = st.note.todos.iter().filter(|t| t.completed).count();
+        let (table_rows, table_cols, table_has_header) = st
+            .note
+            .table
+            .as_ref()
+            .map(|t| (t.row_count(), t.col_count(), t.has_header))
+            .unwrap_or((0, 0, true));
         let (eff_theme, _) = resolve_effective_theme(&st.note);
         Some((
             st.note.note_type,
@@ -1919,6 +2757,9 @@ fn show_more_menu(hwnd: HWND, anchor: POINT) {
             caps.can_edit_body,
             e > s,
             completed_count,
+            table_rows,
+            table_cols,
+            table_has_header,
             st.note.background_color.clone(),
             st.note.header_color.clone(),
             st.note.border_color.clone(),
@@ -1938,6 +2779,9 @@ fn show_more_menu(hwnd: HWND, anchor: POINT) {
         can_format,
         has_sel,
         completed_count,
+        table_rows,
+        table_cols,
+        table_has_header,
         cur_bg_custom,
         cur_header_custom,
         cur_border_custom,
@@ -1967,10 +2811,40 @@ fn show_more_menu(hwnd: HWND, anchor: POINT) {
                 false,
                 completed_count > 0,
             );
+        } else if note_type == NoteType::Table {
+            append_menu_item(
+                menu,
+                CMD_TABLE_ADD_ROW,
+                "新增一行",
+                false,
+                table_rows < MAX_TABLE_ROWS,
+            );
+            append_menu_item(
+                menu,
+                CMD_TABLE_ADD_COL,
+                "新增一列",
+                false,
+                table_cols < MAX_TABLE_COLS,
+            );
+            append_menu_item(
+                menu,
+                CMD_TABLE_TOGGLE_HEADER,
+                "首行作为表头",
+                table_has_header,
+                true,
+            );
+            append_menu_item(
+                menu,
+                CMD_TABLE_COPY_TSV,
+                "复制整表（可粘贴到 Excel）",
+                false,
+                true,
+            );
         }
         AppendMenuW(menu, MF_SEPARATOR, 0, ptr::null());
         append_menu_item(menu, CMD_MODE_TEXT, "纯文本记事模式", note_type == NoteType::Text, true);
         append_menu_item(menu, CMD_MODE_TODO, "待办任务清单模式", note_type == NoteType::Todo, true);
+        append_menu_item(menu, CMD_MODE_TABLE, "轻量表格模式", note_type == NoteType::Table, true);
 
         if note_type == NoteType::Text {
             AppendMenuW(menu, MF_SEPARATOR, 0, ptr::null());
@@ -2196,6 +3070,22 @@ fn handle_menu_command(hwnd: HWND, cmd: u32, title: &str) {
             sync_window_visuals(hwnd);
             mark_changed(hwnd);
         }
+        CMD_MODE_TABLE => {
+            commit_active_inline_edit(hwnd);
+            with_state_mut(hwnd, |st| {
+                st.note.note_type = NoteType::Table;
+                if st.note.table.is_none() {
+                    st.note.table = Some(TableData::default_starter());
+                }
+                st.table_scroll_y = 0;
+            });
+            sync_window_visuals(hwnd);
+            mark_changed(hwnd);
+        }
+        CMD_TABLE_ADD_ROW => add_table_row_and_edit(hwnd),
+        CMD_TABLE_ADD_COL => add_table_col(hwnd),
+        CMD_TABLE_TOGGLE_HEADER => toggle_table_header(hwnd),
+        CMD_TABLE_COPY_TSV => copy_table_tsv(hwnd),
         CMD_DELETE_NOTE => {
             let msg = format!("确定删除便签「{title}」吗？");
             if confirm_question(hwnd, "删除便签", &msg) {
@@ -2658,10 +3548,413 @@ fn hit_test_todo(
     }
 }
 
+fn show_table_context_menu(hwnd: HWND, row: usize, col: usize) {
+    commit_active_inline_edit(hwnd);
+    let info = with_state(hwnd, |st| {
+        let caps = WindowCapabilities::from_note(&st.note);
+        if !caps.can_edit_body || st.note.note_type != NoteType::Table {
+            return None;
+        }
+        let table = st.note.table.as_ref()?;
+        let cell = table.rows.get(row)?.get(col)?;
+        Some((
+            cell.color.clone(),
+            cell.highlight.clone(),
+            resolve_effective_theme(&st.note).0.text,
+            table.row_count(),
+            table.col_count(),
+            table.has_header,
+        ))
+    })
+    .flatten();
+
+    let Some((cur_fg, cur_hl, default_fg, rows, cols, has_header)) = info else {
+        return;
+    };
+
+    let has_clip = read_clipboard_text(hwnd).is_some_and(|s| !s.is_empty());
+
+    let mut pt: POINT = unsafe { zeroed() };
+    unsafe {
+        GetCursorPos(&mut pt);
+    }
+
+    let cmd = unsafe {
+        let menu = CreatePopupMenu();
+        append_menu_item(menu, CMD_CELL_EDIT, "编辑此单元格", false, true);
+        AppendMenuW(menu, MF_SEPARATOR, 0, ptr::null());
+
+        let fg_sub = CreatePopupMenu();
+        append_menu_item(fg_sub, CMD_CELL_FONT_DEFAULT, "默认（跟随主题）", cur_fg.is_none(), true);
+        AppendMenuW(fg_sub, MF_SEPARATOR, 0, ptr::null());
+        for (idx, c) in FONT_COLORS.iter().enumerate() {
+            let hex = c.rgb.to_hex();
+            append_menu_item(
+                fg_sub,
+                CMD_CELL_FONT_BASE + idx as u32,
+                c.name,
+                cur_fg.as_deref() == Some(hex.as_str()),
+                true,
+            );
+        }
+        AppendMenuW(fg_sub, MF_SEPARATOR, 0, ptr::null());
+        append_menu_item(fg_sub, CMD_CELL_FONT_CUSTOM, "自定义颜色...", false, true);
+        let fg_label = to_wide("单元格文字颜色");
+        AppendMenuW(menu, MF_POPUP, fg_sub as usize, fg_label.as_ptr());
+
+        let hl_sub = CreatePopupMenu();
+        for (idx, c) in HIGHLIGHT_COLORS.iter().enumerate() {
+            let hex = c.rgb.to_hex();
+            append_menu_item(
+                hl_sub,
+                CMD_CELL_HL_BASE + idx as u32,
+                c.name,
+                cur_hl.as_deref() == Some(hex.as_str()),
+                true,
+            );
+        }
+        AppendMenuW(hl_sub, MF_SEPARATOR, 0, ptr::null());
+        append_menu_item(hl_sub, CMD_CELL_HL_CLEAR, "清除荧光", false, cur_hl.is_some());
+        let hl_label = to_wide("单元格底色高亮");
+        AppendMenuW(menu, MF_POPUP, hl_sub as usize, hl_label.as_ptr());
+
+        append_menu_item(
+            menu,
+            CMD_CELL_CLEAR_FORMAT,
+            "清除此单元格格式",
+            false,
+            cur_fg.is_some() || cur_hl.is_some(),
+        );
+        AppendMenuW(menu, MF_SEPARATOR, 0, ptr::null());
+        append_menu_item(menu, CMD_CELL_INSERT_ROW_ABOVE, "在上方插入行", false, rows < MAX_TABLE_ROWS);
+        append_menu_item(menu, CMD_CELL_INSERT_ROW_BELOW, "在下方插入行", false, rows < MAX_TABLE_ROWS);
+        append_menu_item(menu, CMD_CELL_DELETE_ROW, "删除当前行", false, rows > 1);
+        AppendMenuW(menu, MF_SEPARATOR, 0, ptr::null());
+        append_menu_item(menu, CMD_CELL_INSERT_COL_LEFT, "在左侧插入列", false, cols < MAX_TABLE_COLS);
+        append_menu_item(menu, CMD_CELL_INSERT_COL_RIGHT, "在右侧插入列", false, cols < MAX_TABLE_COLS);
+        append_menu_item(menu, CMD_CELL_DELETE_COL, "删除当前列", false, cols > 1);
+        AppendMenuW(menu, MF_SEPARATOR, 0, ptr::null());
+        append_menu_item(menu, CMD_CELL_TOGGLE_HEADER, "首行作为表头", has_header, true);
+        append_menu_item(menu, CMD_CELL_RESET_WIDTHS, "重置等宽列宽", false, true);
+        AppendMenuW(menu, MF_SEPARATOR, 0, ptr::null());
+        append_menu_item(menu, CMD_CELL_PASTE_TSV, "从此格粘贴表格 (TSV)", false, has_clip);
+        append_menu_item(menu, CMD_CELL_COPY_TSV, "复制整表 (TSV)", false, true);
+
+        SetForegroundWindow(hwnd);
+        let selected = TrackPopupMenuEx(
+            menu,
+            TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_NONOTIFY,
+            pt.x,
+            pt.y,
+            hwnd,
+            ptr::null(),
+        ) as u32;
+        DestroyMenu(menu);
+        selected
+    };
+
+    if cmd == 0 {
+        return;
+    }
+
+    let mut rc: RECT = unsafe { zeroed() };
+    unsafe {
+        GetClientRect(hwnd, &mut rc);
+    }
+    let h = rc.bottom - rc.top;
+
+    match cmd {
+        CMD_CELL_EDIT => start_inline_edit(hwnd, InlineEditMode::EditTableCell(row, col)),
+        CMD_CELL_INSERT_ROW_ABOVE => {
+            let ok = with_state_mut(hwnd, |st| {
+                st.note.table.as_mut().is_some_and(|t| t.insert_row(row))
+            })
+            .unwrap_or(false);
+            if ok {
+                mark_changed(hwnd);
+                start_inline_edit(hwnd, InlineEditMode::EditTableCell(row, col));
+            }
+        }
+        CMD_CELL_INSERT_ROW_BELOW => {
+            let ok = with_state_mut(hwnd, |st| {
+                st.note.table.as_mut().is_some_and(|t| t.insert_row(row + 1))
+            })
+            .unwrap_or(false);
+            if ok {
+                mark_changed(hwnd);
+                start_inline_edit(hwnd, InlineEditMode::EditTableCell(row + 1, col));
+            }
+        }
+        CMD_CELL_DELETE_ROW => {
+            let ok = with_state_mut(hwnd, |st| {
+                let deleted = st.note.table.as_mut().is_some_and(|t| t.delete_row(row));
+                if deleted {
+                    let max_scroll = compute_max_table_scroll(&st.note, h, st.dpi);
+                    st.table_scroll_y = st.table_scroll_y.clamp(0, max_scroll);
+                    st.hovered_table_cell = None;
+                }
+                deleted
+            })
+            .unwrap_or(false);
+            if ok {
+                mark_changed(hwnd);
+                unsafe {
+                    InvalidateRect(hwnd, ptr::null(), 0);
+                }
+            }
+        }
+        CMD_CELL_INSERT_COL_LEFT => {
+            let ok = with_state_mut(hwnd, |st| {
+                st.note.table.as_mut().is_some_and(|t| t.insert_col(col))
+            })
+            .unwrap_or(false);
+            if ok {
+                mark_changed(hwnd);
+                start_inline_edit(hwnd, InlineEditMode::EditTableCell(row, col));
+            }
+        }
+        CMD_CELL_INSERT_COL_RIGHT => {
+            let ok = with_state_mut(hwnd, |st| {
+                st.note.table.as_mut().is_some_and(|t| t.insert_col(col + 1))
+            })
+            .unwrap_or(false);
+            if ok {
+                mark_changed(hwnd);
+                start_inline_edit(hwnd, InlineEditMode::EditTableCell(row, col + 1));
+            }
+        }
+        CMD_CELL_DELETE_COL => {
+            let ok = with_state_mut(hwnd, |st| {
+                let deleted = st.note.table.as_mut().is_some_and(|t| t.delete_col(col));
+                if deleted {
+                    st.hovered_table_cell = None;
+                }
+                deleted
+            })
+            .unwrap_or(false);
+            if ok {
+                mark_changed(hwnd);
+                unsafe {
+                    InvalidateRect(hwnd, ptr::null(), 0);
+                }
+            }
+        }
+        CMD_CELL_TOGGLE_HEADER => toggle_table_header(hwnd),
+        CMD_CELL_RESET_WIDTHS => {
+            with_state_mut(hwnd, |st| {
+                if let Some(table) = st.note.table.as_mut() {
+                    table.reset_col_weights();
+                }
+            });
+            mark_changed(hwnd);
+            unsafe {
+                InvalidateRect(hwnd, ptr::null(), 0);
+            }
+        }
+        CMD_CELL_PASTE_TSV => {
+            if let Some(tsv) = read_clipboard_text(hwnd) {
+                paste_tsv_at_cell(hwnd, row, col, &tsv);
+            }
+        }
+        CMD_CELL_COPY_TSV => copy_table_tsv(hwnd),
+        CMD_CELL_FONT_DEFAULT => {
+            with_state_mut(hwnd, |st| {
+                if let Some(cell) = st
+                    .note
+                    .table
+                    .as_mut()
+                    .and_then(|t| t.rows.get_mut(row))
+                    .and_then(|r| r.get_mut(col))
+                {
+                    cell.color = None;
+                }
+            });
+            mark_changed(hwnd);
+            unsafe {
+                InvalidateRect(hwnd, ptr::null(), 0);
+            }
+        }
+        CMD_CELL_FONT_CUSTOM => {
+            let init = cur_fg.as_deref().and_then(Rgb::from_hex).unwrap_or(default_fg);
+            if let Some(picked) = pick_color_dialog(hwnd, init) {
+                with_state_mut(hwnd, |st| {
+                    if let Some(cell) = st
+                        .note
+                        .table
+                        .as_mut()
+                        .and_then(|t| t.rows.get_mut(row))
+                        .and_then(|r| r.get_mut(col))
+                    {
+                        cell.color = Some(picked.to_hex());
+                    }
+                });
+                mark_changed(hwnd);
+                unsafe {
+                    InvalidateRect(hwnd, ptr::null(), 0);
+                }
+            }
+        }
+        CMD_CELL_HL_CLEAR => {
+            with_state_mut(hwnd, |st| {
+                if let Some(cell) = st
+                    .note
+                    .table
+                    .as_mut()
+                    .and_then(|t| t.rows.get_mut(row))
+                    .and_then(|r| r.get_mut(col))
+                {
+                    cell.highlight = None;
+                }
+            });
+            mark_changed(hwnd);
+            unsafe {
+                InvalidateRect(hwnd, ptr::null(), 0);
+            }
+        }
+        CMD_CELL_CLEAR_FORMAT => {
+            with_state_mut(hwnd, |st| {
+                if let Some(cell) = st
+                    .note
+                    .table
+                    .as_mut()
+                    .and_then(|t| t.rows.get_mut(row))
+                    .and_then(|r| r.get_mut(col))
+                {
+                    cell.color = None;
+                    cell.highlight = None;
+                }
+            });
+            mark_changed(hwnd);
+            unsafe {
+                InvalidateRect(hwnd, ptr::null(), 0);
+            }
+        }
+        c if (CMD_CELL_FONT_BASE..CMD_CELL_FONT_BASE + FONT_COLORS.len() as u32).contains(&c) => {
+            let hex = FONT_COLORS[(c - CMD_CELL_FONT_BASE) as usize].rgb.to_hex();
+            with_state_mut(hwnd, |st| {
+                if let Some(cell) = st
+                    .note
+                    .table
+                    .as_mut()
+                    .and_then(|t| t.rows.get_mut(row))
+                    .and_then(|r| r.get_mut(col))
+                {
+                    cell.color = Some(hex);
+                }
+            });
+            mark_changed(hwnd);
+            unsafe {
+                InvalidateRect(hwnd, ptr::null(), 0);
+            }
+        }
+        c if (CMD_CELL_HL_BASE..CMD_CELL_HL_BASE + HIGHLIGHT_COLORS.len() as u32).contains(&c) => {
+            let hex = HIGHLIGHT_COLORS[(c - CMD_CELL_HL_BASE) as usize].rgb.to_hex();
+            with_state_mut(hwnd, |st| {
+                if let Some(cell) = st
+                    .note
+                    .table
+                    .as_mut()
+                    .and_then(|t| t.rows.get_mut(row))
+                    .and_then(|r| r.get_mut(col))
+                {
+                    cell.highlight = Some(hex);
+                }
+            });
+            mark_changed(hwnd);
+            unsafe {
+                InvalidateRect(hwnd, ptr::null(), 0);
+            }
+        }
+        _ => {}
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+enum TableHit {
+    Cell(usize, usize),
+    ColDivider(usize),
+    Action(TableFooterAction),
+}
+
+fn hit_test_table(
+    st: &StickyWindowState,
+    x: i32,
+    y: i32,
+    client_w: i32,
+    client_h: i32,
+) -> Option<TableHit> {
+    if st.note.is_collapsed || st.note.note_type != NoteType::Table {
+        return None;
+    }
+    let table = st.note.table.as_ref()?;
+    let dpi = st.dpi;
+    let m = compute_table_metrics(&st.note, table, client_w, client_h, dpi);
+    if y < m.body_top || y > m.body_bottom {
+        return None;
+    }
+
+    let scroll_rows = table.row_count().saturating_sub(m.start_scroll_row) as i32;
+    let visible_table_bottom =
+        (m.scroll_top + scroll_rows * m.row_h - st.table_scroll_y).min(m.body_bottom);
+
+    // 1. Interior column dividers (priority over cell edges for smooth resizing)
+    if !st.note.is_locked && y >= m.body_top && y < visible_table_bottom {
+        let tol = scale_px(4, dpi).max(3);
+        for i in 0..table.col_count().saturating_sub(1) {
+            if (x - m.col_edges[i + 1]).abs() <= tol {
+                return Some(TableHit::ColDivider(i));
+            }
+        }
+    }
+
+    // 2. Quick footer action buttons (+ 新增行 / + 新增列)
+    if !st.note.is_locked && y >= m.scroll_top && y < m.body_bottom {
+        let (add_row_rc, add_col_rc) = table_footer_button_rects(&m, table, st.table_scroll_y, dpi);
+        if table.row_count() < MAX_TABLE_ROWS && pt_in_rect(add_row_rc, x, y) {
+            return Some(TableHit::Action(TableFooterAction::AddRow));
+        }
+        if table.col_count() < MAX_TABLE_COLS && pt_in_rect(add_col_rc, x, y) {
+            return Some(TableHit::Action(TableFooterAction::AddCol));
+        }
+    }
+
+    // 3. Cells (pinned header row or scrolled body rows)
+    if x < m.table_left || x >= m.table_right {
+        return None;
+    }
+
+    let row_idx = if m.start_scroll_row == 1 && y >= m.body_top && y < m.scroll_top {
+        Some(0)
+    } else if y >= m.scroll_top && y < visible_table_bottom {
+        let rel = (y - m.scroll_top + st.table_scroll_y) / m.row_h;
+        let r = m.start_scroll_row + rel.max(0) as usize;
+        if r < table.row_count() {
+            Some(r)
+        } else {
+            None
+        }
+    } else {
+        None
+    }?;
+
+    for c in 0..table.col_count() {
+        if x >= m.col_edges[c] && x < m.col_edges[c + 1] {
+            return Some(TableHit::Cell(row_idx, c));
+        }
+    }
+    None
+}
+
 fn header_button_tooltip_text(note: &StickyNoteData, btn: HeaderButtonId) -> &'static str {
     let caps = WindowCapabilities::from_note(note);
     match btn {
-        HeaderButtonId::AddTodo => "添加新待办事项",
+        HeaderButtonId::AddTodo => {
+            if note.note_type == NoteType::Table {
+                "新增一行表格"
+            } else {
+                "添加新待办事项"
+            }
+        }
         HeaderButtonId::Collapse => {
             if !caps.can_collapse {
                 "便签已锁定 · 先点击「锁」解锁"
@@ -3028,6 +4321,9 @@ unsafe extern "system" fn sticky_wnd_proc(
                 let mut rc: RECT = zeroed();
                 GetClientRect(hwnd, &mut rc);
                 with_state(hwnd, |st| {
+                    if st.dragging_col_divider.is_some() {
+                        return IDC_SIZEWE;
+                    }
                     let header_h = scale_px(HEADER_HEIGHT_LOGICAL, st.dpi);
                     if pt.y < header_h {
                         if st
@@ -3049,6 +4345,13 @@ unsafe extern "system" fn sticky_wnd_proc(
                     ) && !st.note.is_locked
                     {
                         IDC_HAND
+                    } else if !st.note.is_locked {
+                        match hit_test_table(st, pt.x, pt.y, rc.right - rc.left, rc.bottom - rc.top)
+                        {
+                            Some(TableHit::ColDivider(_)) => IDC_SIZEWE,
+                            Some(TableHit::Action(_)) => IDC_HAND,
+                            _ => IDC_ARROW,
+                        }
                     } else {
                         IDC_ARROW
                     }
@@ -3069,6 +4372,31 @@ unsafe extern "system" fn sticky_wnd_proc(
             let w = rc.right - rc.left;
             let h = rc.bottom - rc.top;
 
+            let drag_updated = with_state_mut(hwnd, |st| {
+                let Some(drag) = st.dragging_col_divider else {
+                    return false;
+                };
+                if let Some(table) = st.note.table.as_mut() {
+                    if drag.col_idx + 1 < table.col_weights.len() && drag.total_px > 0 {
+                        let dx = x - drag.start_x;
+                        let delta_w = (dx as f32 / drag.total_px as f32) * drag.total_weight;
+                        let pair_sum = drag.left_w + drag.right_w;
+                        let min_w = 0.25_f32.min(pair_sum * 0.4);
+                        let new_left = (drag.left_w + delta_w).clamp(min_w, pair_sum - min_w);
+                        let new_right = pair_sum - new_left;
+                        table.col_weights[drag.col_idx] = new_left;
+                        table.col_weights[drag.col_idx + 1] = new_right;
+                    }
+                }
+                true
+            })
+            .unwrap_or(false);
+
+            if drag_updated {
+                InvalidateRect(hwnd, ptr::null(), 0);
+                return 0;
+            }
+
             let move_res = with_state_mut(hwnd, |st| {
                 if !st.tracking_mouse {
                     let mut tme = TRACKMOUSEEVENT {
@@ -3085,6 +4413,9 @@ unsafe extern "system" fn sticky_wnd_proc(
                 let prev_row = st.hovered_todo_row;
                 let prev_cb = st.hovered_todo_checkbox;
                 let prev_del = st.hovered_todo_delete;
+                let prev_cell = st.hovered_table_cell;
+                let prev_tact = st.hovered_table_action;
+                let prev_div = st.hovered_col_divider;
 
                 st.hovered_header_btn = st
                     .header_buttons
@@ -3115,11 +4446,37 @@ unsafe extern "system" fn sticky_wnd_proc(
                     }
                 }
 
+                match hit_test_table(st, x, y, w, h) {
+                    Some(TableHit::Cell(r, c)) => {
+                        st.hovered_table_cell = Some((r, c));
+                        st.hovered_table_action = None;
+                        st.hovered_col_divider = None;
+                    }
+                    Some(TableHit::Action(act)) => {
+                        st.hovered_table_cell = None;
+                        st.hovered_table_action = Some(act);
+                        st.hovered_col_divider = None;
+                    }
+                    Some(TableHit::ColDivider(div)) => {
+                        st.hovered_table_cell = None;
+                        st.hovered_table_action = None;
+                        st.hovered_col_divider = Some(div);
+                    }
+                    None => {
+                        st.hovered_table_cell = None;
+                        st.hovered_table_action = None;
+                        st.hovered_col_divider = None;
+                    }
+                }
+
                 let btn_changed = prev_btn != st.hovered_header_btn;
                 let need_repaint = btn_changed
                     || prev_row != st.hovered_todo_row
                     || prev_cb != st.hovered_todo_checkbox
-                    || prev_del != st.hovered_todo_delete;
+                    || prev_del != st.hovered_todo_delete
+                    || prev_cell != st.hovered_table_cell
+                    || prev_tact != st.hovered_table_action
+                    || prev_div != st.hovered_col_divider;
                 (need_repaint, btn_changed, st.hovered_header_btn)
             });
 
@@ -3136,6 +4493,18 @@ unsafe extern "system" fn sticky_wnd_proc(
             }
             return 0;
         }
+        WM_LBUTTONUP | WM_CAPTURECHANGED => {
+            let was_dragging = with_state_mut(hwnd, |st| st.dragging_col_divider.take().is_some())
+                .unwrap_or(false);
+            if was_dragging {
+                if msg == WM_LBUTTONUP {
+                    ReleaseCapture();
+                }
+                mark_changed(hwnd);
+                InvalidateRect(hwnd, ptr::null(), 0);
+                return 0;
+            }
+        }
         WM_MOUSELEAVE_MSG => {
             hide_header_tooltip(hwnd);
             with_state_mut(hwnd, |st| {
@@ -3144,6 +4513,9 @@ unsafe extern "system" fn sticky_wnd_proc(
                 st.hovered_todo_row = None;
                 st.hovered_todo_checkbox = None;
                 st.hovered_todo_delete = None;
+                st.hovered_table_cell = None;
+                st.hovered_table_action = None;
+                st.hovered_col_divider = None;
             });
             InvalidateRect(hwnd, ptr::null(), 0);
             return 0;
@@ -3178,6 +4550,17 @@ unsafe extern "system" fn sticky_wnd_proc(
                         st.todo_scroll_y = (st.todo_scroll_y + dy).clamp(0, max_scroll);
                         (st.todo_scroll_y != prev, ptr::null_mut())
                     }
+                    NoteType::Table => {
+                        let step = scale_px(TABLE_ROW_HEIGHT_LOGICAL, st.dpi);
+                        let max_scroll = compute_max_table_scroll(&st.note, h, st.dpi);
+                        let prev = st.table_scroll_y;
+                        let mut dy = -(delta * step) / 120;
+                        if dy == 0 && delta != 0 {
+                            dy = if delta > 0 { -1 } else { 1 };
+                        }
+                        st.table_scroll_y = (st.table_scroll_y + dy).clamp(0, max_scroll);
+                        (st.table_scroll_y != prev, ptr::null_mut())
+                    }
                     NoteType::Text => (false, st.richedit_hwnd),
                 }
             })
@@ -3202,19 +4585,33 @@ unsafe extern "system" fn sticky_wnd_proc(
             let hit = with_state(hwnd, |st| {
                 let header_h = scale_px(HEADER_HEIGHT_LOGICAL, st.dpi);
                 let caps = WindowCapabilities::from_note(&st.note);
+                let note_type = st.note.note_type;
                 if y < header_h {
                     if let Some(btn) = st.header_buttons.iter().find(|b| pt_in_rect(b.rect, x, y)) {
-                        return (Some(btn.id), None, caps, Some(btn.rect));
+                        return (Some(btn.id), None, None, caps, note_type, Some(btn.rect));
                     }
-                    return (None, None, caps, None);
+                    return (None, None, None, caps, note_type, None);
                 }
-                (None, hit_test_todo(st, x, y, w, h), caps, None)
+                (
+                    None,
+                    hit_test_todo(st, x, y, w, h),
+                    hit_test_table(st, x, y, w, h),
+                    caps,
+                    note_type,
+                    None,
+                )
             });
 
-            if let Some((btn_opt, todo_opt, caps, btn_rect)) = hit {
+            if let Some((btn_opt, todo_opt, table_opt, caps, note_type, btn_rect)) = hit {
                 if let Some(btn) = btn_opt {
                     match btn {
-                        HeaderButtonId::AddTodo => start_inline_edit(hwnd, InlineEditMode::NewTodo),
+                        HeaderButtonId::AddTodo => {
+                            if note_type == NoteType::Table {
+                                add_table_row_and_edit(hwnd);
+                            } else {
+                                start_inline_edit(hwnd, InlineEditMode::NewTodo);
+                            }
+                        }
                         HeaderButtonId::Collapse => toggle_collapse(hwnd),
                         HeaderButtonId::Variant => toggle_variant(hwnd),
                         HeaderButtonId::Lock => toggle_lock(hwnd),
@@ -3266,6 +4663,49 @@ unsafe extern "system" fn sticky_wnd_proc(
                     return 0;
                 }
 
+                if let Some(table_hit) = table_opt {
+                    if caps.can_edit_body {
+                        match table_hit {
+                            TableHit::ColDivider(div_idx) => {
+                                commit_active_inline_edit(hwnd);
+                                let started = with_state_mut(hwnd, |st| {
+                                    let table = st.note.table.as_ref()?;
+                                    if div_idx + 1 >= table.col_weights.len() {
+                                        return None;
+                                    }
+                                    let m = compute_table_metrics(&st.note, table, w, h, st.dpi);
+                                    let total_px = (m.table_right - m.table_left).max(1);
+                                    let total_weight: f32 = table.col_weights.iter().sum();
+                                    st.dragging_col_divider = Some(ColDragState {
+                                        col_idx: div_idx,
+                                        start_x: x,
+                                        left_w: table.col_weights[div_idx],
+                                        right_w: table.col_weights[div_idx + 1],
+                                        total_px,
+                                        total_weight: total_weight.max(0.1),
+                                    });
+                                    Some(())
+                                })
+                                .flatten()
+                                .is_some();
+                                if started {
+                                    SetCapture(hwnd);
+                                }
+                            }
+                            TableHit::Cell(r, c) => {
+                                start_inline_edit(hwnd, InlineEditMode::EditTableCell(r, c));
+                            }
+                            TableHit::Action(TableFooterAction::AddRow) => {
+                                add_table_row_and_edit(hwnd);
+                            }
+                            TableHit::Action(TableFooterAction::AddCol) => {
+                                add_table_col(hwnd);
+                            }
+                        }
+                    }
+                    return 0;
+                }
+
                 // Header drag surface
                 if caps.can_drag {
                     ReleaseCapture();
@@ -3287,6 +4727,7 @@ unsafe extern "system" fn sticky_wnd_proc(
                 EditTitle,
                 EditTodo(usize),
                 AddTodo,
+                ResetTableColWidths,
                 None,
             }
 
@@ -3310,7 +4751,10 @@ unsafe extern "system" fn sticky_wnd_proc(
                     match hit_test_todo(st, x, y, w, h) {
                         Some(TodoHit::Text(idx)) => DblAction::EditTodo(idx),
                         Some(TodoHit::EmptyArea) | Some(TodoHit::AddRow) => DblAction::AddTodo,
-                        _ => DblAction::None,
+                        _ => match hit_test_table(st, x, y, w, h) {
+                            Some(TableHit::ColDivider(_)) => DblAction::ResetTableColWidths,
+                            _ => DblAction::None,
+                        },
                     }
                 } else {
                     DblAction::None
@@ -3322,6 +4766,15 @@ unsafe extern "system" fn sticky_wnd_proc(
                 DblAction::EditTitle => start_inline_edit(hwnd, InlineEditMode::Title),
                 DblAction::EditTodo(idx) => start_inline_edit(hwnd, InlineEditMode::EditTodo(idx)),
                 DblAction::AddTodo => start_inline_edit(hwnd, InlineEditMode::NewTodo),
+                DblAction::ResetTableColWidths => {
+                    with_state_mut(hwnd, |st| {
+                        if let Some(table) = st.note.table.as_mut() {
+                            table.reset_col_weights();
+                        }
+                    });
+                    mark_changed(hwnd);
+                    InvalidateRect(hwnd, ptr::null(), 0);
+                }
                 DblAction::None => {}
             }
             return 0;
@@ -3334,9 +4787,17 @@ unsafe extern "system" fn sticky_wnd_proc(
             GetClientRect(hwnd, &mut rc);
             let w = rc.right - rc.left;
             let h = rc.bottom - rc.top;
-            let hit = with_state(hwnd, |st| hit_test_todo(st, x, y, w, h)).flatten();
-            if let Some(TodoHit::Checkbox(idx) | TodoHit::Text(idx) | TodoHit::Delete(idx)) = hit {
-                show_todo_context_menu(hwnd, idx);
+            let hit = with_state(hwnd, |st| {
+                (hit_test_todo(st, x, y, w, h), hit_test_table(st, x, y, w, h))
+            });
+            if let Some((todo_hit, table_hit)) = hit {
+                if let Some(TodoHit::Checkbox(idx) | TodoHit::Text(idx) | TodoHit::Delete(idx)) =
+                    todo_hit
+                {
+                    show_todo_context_menu(hwnd, idx);
+                } else if let Some(TableHit::Cell(r, c)) = table_hit {
+                    show_table_context_menu(hwnd, r, c);
+                }
             }
             return 0;
         }
@@ -3366,6 +4827,14 @@ unsafe extern "system" fn sticky_wnd_proc(
         }
         WM_INLINE_EDIT_CANCEL => {
             finish_inline_edit(hwnd, false, false);
+            return 0;
+        }
+        WM_INLINE_EDIT_NAV => {
+            finish_inline_edit_and_nav(hwnd, wparam);
+            return 0;
+        }
+        WM_INLINE_EDIT_PASTE_TSV => {
+            paste_tsv_into_active_cell(hwnd);
             return 0;
         }
         WM_COMMAND => {
@@ -3401,12 +4870,7 @@ unsafe extern "system" fn sticky_wnd_proc(
                 if st.inline_edit_hwnd != edit_hwnd {
                     return None;
                 }
-                let (theme, _) = resolve_effective_theme(&st.note);
-                let bg = match st.inline_edit_mode {
-                    Some(InlineEditMode::Title) => theme.header,
-                    _ => theme.background,
-                };
-                let fg = contrasting_text_on(bg, theme.text);
+                let (fg, bg) = st.inline_edit_colors();
                 Some((fg.to_colorref(), bg.to_colorref(), st.inline_edit_bg_brush))
             })
             .flatten();
