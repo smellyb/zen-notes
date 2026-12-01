@@ -46,9 +46,10 @@ use crate::win32::dpi::{
     create_ui_font, enumerate_monitor_work_areas, get_window_dpi, scale_px, unscale_px,
 };
 use crate::win32::richedit::{
-    apply_theme_and_spans, create_richedit_control, get_selection, paste_plain_text, read_text,
-    select_all, set_richedit_readonly, write_text_and_spans, WM_RICHEDIT_CONTEXT_MENU,
-    WM_RICHEDIT_TOGGLE_HIGHLIGHT, WM_RICHEDIT_ZOOM, WM_RICHEDIT_ZOOM_RESET,
+    apply_theme_and_spans, create_richedit_control, get_selection, get_text_scroll_info,
+    paste_plain_text, read_text, select_all, set_richedit_readonly, write_text_and_spans,
+    WM_RICHEDIT_CONTEXT_MENU, WM_RICHEDIT_SCROLLED, WM_RICHEDIT_TOGGLE_HIGHLIGHT,
+    WM_RICHEDIT_ZOOM, WM_RICHEDIT_ZOOM_RESET,
 };
 use crate::win32::system::{confirm_question, pick_color_dialog};
 use crate::win32::{
@@ -963,9 +964,12 @@ unsafe fn draw_sticky_contents(hdc: HDC, st: &StickyWindowState, w: i32, h: i32)
         );
     }
 
-    // 6. Todo list body
-    if !st.note.is_collapsed && st.note.note_type == NoteType::Todo {
-        draw_todo_list(hdc, st, w, h);
+    // 6. Body: Todo list or subtle text-mode scrollbar thumb
+    if !st.note.is_collapsed {
+        match st.note.note_type {
+            NoteType::Todo => draw_todo_list(hdc, st, w, h),
+            NoteType::Text => draw_text_scrollbar(hdc, st, w, h),
+        }
     }
 
     // 7. Diagonal 6-dot resize grip
@@ -1280,6 +1284,79 @@ unsafe fn draw_todo_list(hdc: HDC, st: &StickyWindowState, w: i32, h: i32) {
         SelectObject(hdc, op);
         DeleteObject(tb);
         DeleteObject(tp);
+    }
+}
+
+unsafe fn draw_text_scrollbar(hdc: HDC, st: &StickyWindowState, w: i32, h: i32) {
+    let dpi = st.dpi;
+    let font_pt = st.note.font_size.unwrap_or(DEFAULT_FONT_SIZE);
+    let Some((first_line, visible_lines, total_lines)) =
+        get_text_scroll_info(st.richedit_hwnd, font_pt, dpi)
+    else {
+        return;
+    };
+
+    let (theme, _) = resolve_effective_theme(&st.note);
+    let header_h = scale_px(HEADER_HEIGHT_LOGICAL, dpi);
+    let body_top = header_h + scale_px(CONTENT_PAD_Y_LOGICAL, dpi);
+    let body_bottom = h - scale_px(12, dpi);
+    let track_top = body_top + scale_px(2, dpi);
+    let track_bottom = body_bottom - scale_px(6, dpi);
+    let track_h = (track_bottom - track_top).max(12);
+
+    let eff_total = total_lines.max(visible_lines + 1);
+    let max_first = (eff_total - visible_lines).max(first_line).max(1);
+    let clamped_first = first_line.clamp(0, max_first);
+
+    let thumb_h = ((visible_lines as i64 * track_h as i64 / eff_total as i64) as i32)
+        .clamp(scale_px(20, dpi), track_h);
+    let travel = (track_h - thumb_h).max(0);
+    let thumb_y = track_top + ((clamped_first as i64 * travel as i64) / max_first as i64) as i32;
+    let thumb_w = scale_px(4, dpi).max(3);
+    let thumb_right = w - scale_px(4, dpi);
+    let thumb_left = thumb_right - thumb_w;
+
+    let thumb_col = theme.sub_text.blend(theme.background, 0.48);
+    let tb = CreateSolidBrush(thumb_col.to_colorref());
+    let tp = CreatePen(PS_SOLID, 1, thumb_col.to_colorref());
+    let ob = SelectObject(hdc, tb);
+    let op = SelectObject(hdc, tp);
+    RoundRect(
+        hdc,
+        thumb_left,
+        thumb_y,
+        thumb_right,
+        thumb_y + thumb_h,
+        thumb_w,
+        thumb_w,
+    );
+    SelectObject(hdc, ob);
+    SelectObject(hdc, op);
+    DeleteObject(tb);
+    DeleteObject(tp);
+}
+
+fn invalidate_text_scrollbar(hwnd: HWND) {
+    let Some(dpi) = with_state(hwnd, |st| st.dpi) else {
+        return;
+    };
+    let mut rc: RECT = unsafe { zeroed() };
+    unsafe {
+        GetClientRect(hwnd, &mut rc);
+    }
+    let w = rc.right - rc.left;
+    let h = rc.bottom - rc.top;
+    if w <= 0 || h <= 0 {
+        return;
+    }
+    let strip = RECT {
+        left: (w - scale_px(CONTENT_PAD_X_LOGICAL, dpi)).max(0),
+        top: scale_px(HEADER_HEIGHT_LOGICAL, dpi),
+        right: w,
+        bottom: h,
+    };
+    unsafe {
+        InvalidateRect(hwnd, &strip, 0);
     }
 }
 
@@ -1715,6 +1792,7 @@ fn adjust_font_size(hwnd: HWND, delta_steps: isize) {
 
     if let Some((richedit, spans, theme, font_pt)) = updated {
         apply_theme_and_spans(richedit, &spans, &theme, font_pt);
+        invalidate_text_scrollbar(hwnd);
         mark_changed(hwnd);
     }
 }
@@ -1740,6 +1818,7 @@ fn reset_font_size(hwnd: HWND) {
 
     if let Some((richedit, spans, theme, font_pt)) = updated {
         apply_theme_and_spans(richedit, &spans, &theme, font_pt);
+        invalidate_text_scrollbar(hwnd);
         mark_changed(hwnd);
     }
 }
@@ -3083,18 +3162,30 @@ unsafe extern "system" fn sticky_wnd_proc(
             let mut rc: RECT = zeroed();
             GetClientRect(hwnd, &mut rc);
             let h = rc.bottom - rc.top;
-            let scrolled = with_state_mut(hwnd, |st| {
-                if st.note.note_type != NoteType::Todo || st.note.is_collapsed {
-                    return false;
+            let wheel_action = with_state_mut(hwnd, |st| {
+                if st.note.is_collapsed {
+                    return (false, ptr::null_mut());
                 }
-                let step = scale_px(TODO_ROW_HEIGHT_LOGICAL, st.dpi);
-                let max_scroll = compute_max_todo_scroll(&st.note, h, st.dpi);
-                let prev = st.todo_scroll_y;
-                st.todo_scroll_y = (st.todo_scroll_y - (delta / 120) * step).clamp(0, max_scroll);
-                st.todo_scroll_y != prev
+                match st.note.note_type {
+                    NoteType::Todo => {
+                        let step = scale_px(TODO_ROW_HEIGHT_LOGICAL, st.dpi);
+                        let max_scroll = compute_max_todo_scroll(&st.note, h, st.dpi);
+                        let prev = st.todo_scroll_y;
+                        let mut dy = -(delta * step) / 120;
+                        if dy == 0 && delta != 0 {
+                            dy = if delta > 0 { -1 } else { 1 };
+                        }
+                        st.todo_scroll_y = (st.todo_scroll_y + dy).clamp(0, max_scroll);
+                        (st.todo_scroll_y != prev, ptr::null_mut())
+                    }
+                    NoteType::Text => (false, st.richedit_hwnd),
+                }
             })
-            .unwrap_or(false);
-            if scrolled {
+            .unwrap_or((false, ptr::null_mut()));
+
+            if !wheel_action.1.is_null() {
+                SendMessageW(wheel_action.1, WM_MOUSEWHEEL, wparam, lparam);
+            } else if wheel_action.0 {
                 InvalidateRect(hwnd, ptr::null(), 0);
             }
             return 0;
@@ -3265,6 +3356,10 @@ unsafe extern "system" fn sticky_wnd_proc(
             reset_font_size(hwnd);
             return 0;
         }
+        WM_RICHEDIT_SCROLLED => {
+            invalidate_text_scrollbar(hwnd);
+            return 0;
+        }
         WM_INLINE_EDIT_COMMIT => {
             finish_inline_edit(hwnd, true, wparam != 0);
             return 0;
@@ -3292,6 +3387,7 @@ unsafe extern "system" fn sticky_wnd_proc(
                 })
                 .unwrap_or(false);
                 if updated {
+                    invalidate_text_scrollbar(hwnd);
                     mark_changed(hwnd);
                 }
             } else if ctrl_id == CTRL_ID_INLINE_EDIT && code == EN_KILLFOCUS {

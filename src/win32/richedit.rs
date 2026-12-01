@@ -1,7 +1,8 @@
+use std::cell::Cell;
 use std::mem::{size_of, zeroed};
 use std::ptr;
 
-use windows_sys::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
+use windows_sys::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows_sys::Win32::System::DataExchange::{
     CloseClipboard, GetClipboardData, IsClipboardFormatAvailable, OpenClipboard,
 };
@@ -11,9 +12,9 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     GetKeyState, VK_CONTROL, VK_INSERT, VK_MENU, VK_SHIFT,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CallWindowProcW, CreateWindowExW, SendMessageW, ES_AUTOVSCROLL, ES_MULTILINE, ES_NOHIDESEL,
-    ES_WANTRETURN, WM_KEYDOWN, WM_MOUSEWHEEL, WM_PASTE, WM_RBUTTONUP, WM_SETREDRAW, WNDPROC,
-    WS_CHILD, WS_VISIBLE,
+    CallWindowProcW, CreateWindowExW, GetClientRect, PostMessageW, SendMessageW, ES_AUTOVSCROLL,
+    ES_MULTILINE, ES_NOHIDESEL, ES_WANTRETURN, WM_KEYDOWN, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_PASTE,
+    WM_RBUTTONUP, WM_SETREDRAW, WM_VSCROLL, WNDPROC, WS_CHILD, WS_VISIBLE,
 };
 
 use crate::model::{normalize_font_size, TextSpan};
@@ -28,8 +29,15 @@ pub const EM_EXSETSEL: u32 = 0x0400 + 55;
 pub const EM_SETBKGNDCOLOR: u32 = 0x0400 + 67;
 pub const EM_SETCHARFORMAT: u32 = 0x0400 + 68;
 pub const EM_SETEVENTMASK: u32 = 0x0400 + 69;
-pub const EM_SETREADONLY: u32 = 0x00CF;
+pub const EM_GETSCROLLPOS: u32 = 0x0400 + 221;
+pub const EM_SETSCROLLPOS: u32 = 0x0400 + 222;
+pub const EM_LINESCROLL: u32 = 0x00B6;
+pub const EM_GETLINECOUNT: u32 = 0x00BA;
+pub const EM_LINEINDEX: u32 = 0x00BB;
 pub const EM_REPLACESEL: u32 = 0x00C2;
+pub const EM_GETFIRSTVISIBLELINE: u32 = 0x00CE;
+pub const EM_SETREADONLY: u32 = 0x00CF;
+pub const EM_POSFROMCHAR: u32 = 0x00D6;
 
 pub const ENM_CHANGE: u32 = 0x0000_0001;
 
@@ -42,6 +50,10 @@ pub const CFM_SIZE: u32 = 0x8000_0000;
 pub const CFM_FACE: u32 = 0x2000_0000;
 
 const CF_UNICODETEXT: u32 = 13;
+const MK_LBUTTON_FLAG: usize = 0x0001;
+/// 40 delta units per line => 1 standard mouse wheel detent (120) scrolls 3 lines,
+/// while precision touchpads sending smaller deltas accumulate smoothly.
+const WHEEL_DELTA_PER_LINE: i32 = 40;
 
 /// Custom notification forwarded from subclassed RichEdit to its StickyWindow parent.
 pub const WM_RICHEDIT_TOGGLE_HIGHLIGHT: u32 =
@@ -52,6 +64,8 @@ pub const WM_RICHEDIT_ZOOM: u32 =
     windows_sys::Win32::UI::WindowsAndMessaging::WM_APP + 22;
 pub const WM_RICHEDIT_ZOOM_RESET: u32 =
     windows_sys::Win32::UI::WindowsAndMessaging::WM_APP + 23;
+pub const WM_RICHEDIT_SCROLLED: u32 =
+    windows_sys::Win32::UI::WindowsAndMessaging::WM_APP + 24;
 
 /// Exact Win32 `CHARRANGE` ABI.
 #[repr(C)]
@@ -105,6 +119,7 @@ impl Default for CharFormat2W {
 struct SubclassState {
     prev_proc: isize,
     parent: HWND,
+    wheel_accum: Cell<i32>,
 }
 
 pub fn ensure_richedit_loaded() {
@@ -156,6 +171,7 @@ pub fn create_richedit_control(
             let boxed = Box::new(SubclassState {
                 prev_proc: prev,
                 parent,
+                wheel_accum: Cell::new(0),
             });
             set_window_user_data(hwnd, Box::into_raw(boxed) as isize);
         }
@@ -207,6 +223,131 @@ pub fn read_text(hwnd: HWND) -> String {
     get_window_text(hwnd)
 }
 
+pub fn get_first_visible_line(hwnd: HWND) -> i32 {
+    if hwnd.is_null() {
+        return 0;
+    }
+    (unsafe { SendMessageW(hwnd, EM_GETFIRSTVISIBLELINE, 0, 0) as i32 }).max(0)
+}
+
+pub fn get_scroll_pos(hwnd: HWND) -> POINT {
+    let mut pt: POINT = unsafe { zeroed() };
+    if !hwnd.is_null() {
+        unsafe {
+            SendMessageW(hwnd, EM_GETSCROLLPOS, 0, &mut pt as *mut POINT as LPARAM);
+        }
+    }
+    pt
+}
+
+fn estimate_line_height(
+    hwnd: HWND,
+    first_line: i32,
+    total_lines: i32,
+    font_size_pt: f32,
+    dpi: u32,
+) -> i32 {
+    if !hwnd.is_null() && total_lines >= 2 {
+        let sample_line = if first_line + 1 < total_lines {
+            first_line
+        } else {
+            total_lines - 2
+        };
+        let c0 = unsafe { SendMessageW(hwnd, EM_LINEINDEX, sample_line as usize, 0) as i32 };
+        let c1 = unsafe { SendMessageW(hwnd, EM_LINEINDEX, (sample_line + 1) as usize, 0) as i32 };
+        if c0 >= 0 && c1 > c0 {
+            let mut p0: POINT = unsafe { zeroed() };
+            let mut p1: POINT = unsafe { zeroed() };
+            unsafe {
+                SendMessageW(
+                    hwnd,
+                    EM_POSFROMCHAR,
+                    &mut p0 as *mut POINT as WPARAM,
+                    c0 as LPARAM,
+                );
+                SendMessageW(
+                    hwnd,
+                    EM_POSFROMCHAR,
+                    &mut p1 as *mut POINT as WPARAM,
+                    c1 as LPARAM,
+                );
+            }
+            let dy = p1.y - p0.y;
+            if (8..=200).contains(&dy) {
+                return dy;
+            }
+        }
+    }
+
+    let eff_dpi = if dpi == 0 { 96 } else { dpi } as f32;
+    ((normalize_font_size(font_size_pt) * eff_dpi / 72.0) * 1.35)
+        .round()
+        .max(12.0) as i32
+}
+
+pub fn scroll_lines(hwnd: HWND, delta_lines: i32) {
+    if hwnd.is_null() || delta_lines == 0 {
+        return;
+    }
+    let before_pt = get_scroll_pos(hwnd);
+    unsafe {
+        SendMessageW(hwnd, EM_LINESCROLL, 0, delta_lines as isize);
+    }
+    let after_pt = get_scroll_pos(hwnd);
+    if after_pt.y == before_pt.y {
+        let total_lines = (unsafe { SendMessageW(hwnd, EM_GETLINECOUNT, 0, 0) as i32 }).max(1);
+        let first_line = get_first_visible_line(hwnd);
+        let step_px = estimate_line_height(hwnd, first_line, total_lines, 9.5, 96);
+        let target_y = (before_pt.y + delta_lines * step_px).max(0);
+        if target_y != before_pt.y {
+            let mut next_pt = POINT {
+                x: before_pt.x,
+                y: target_y,
+            };
+            unsafe {
+                SendMessageW(hwnd, EM_SETSCROLLPOS, 0, &mut next_pt as *mut POINT as LPARAM);
+            }
+        }
+    }
+}
+
+/// Returns `(first_visible_line, visible_lines, total_lines)` when the RichEdit
+/// content overflows its viewport (or is currently scrolled below line 0).
+pub fn get_text_scroll_info(hwnd: HWND, font_size_pt: f32, dpi: u32) -> Option<(i32, i32, i32)> {
+    if hwnd.is_null() {
+        return None;
+    }
+    let total_lines = (unsafe { SendMessageW(hwnd, EM_GETLINECOUNT, 0, 0) as i32 }).max(1);
+    let first_line = get_first_visible_line(hwnd);
+    if total_lines <= 1 && first_line == 0 {
+        return None;
+    }
+
+    let mut rc: RECT = unsafe { zeroed() };
+    unsafe {
+        GetClientRect(hwnd, &mut rc);
+    }
+    let client_h = (rc.bottom - rc.top).max(1);
+    let line_h = estimate_line_height(hwnd, first_line, total_lines, font_size_pt, dpi);
+    let visible_lines = (client_h / line_h).max(1);
+    if total_lines <= visible_lines && first_line == 0 {
+        return None;
+    }
+
+    Some((first_line, visible_lines, total_lines))
+}
+
+fn accumulate_wheel_lines(prev_accum: i32, delta: i32) -> (i32, i32) {
+    let mut accum = prev_accum;
+    if (accum > 0 && delta < 0) || (accum < 0 && delta > 0) {
+        accum = 0;
+    }
+    accum += delta;
+    let lines = accum / WHEEL_DELTA_PER_LINE;
+    let remainder = accum % WHEEL_DELTA_PER_LINE;
+    (lines, remainder)
+}
+
 pub fn write_text_and_spans(
     hwnd: HWND,
     text: &str,
@@ -217,11 +358,21 @@ pub fn write_text_and_spans(
     if hwnd.is_null() {
         return;
     }
+    let prev_first_line = get_first_visible_line(hwnd);
+    let same_text = read_text(hwnd) == text;
     unsafe {
         SendMessageW(hwnd, WM_SETREDRAW, 0, 0);
     }
-    set_window_text(hwnd, text);
+    if !same_text {
+        set_window_text(hwnd, text);
+    }
     apply_theme_and_spans(hwnd, spans, theme, font_size_pt);
+    if same_text && prev_first_line > 0 {
+        let cur = get_first_visible_line(hwnd);
+        if cur != prev_first_line {
+            scroll_lines(hwnd, prev_first_line - cur);
+        }
+    }
     unsafe {
         SendMessageW(hwnd, WM_SETREDRAW, 1, 0);
         windows_sys::Win32::Graphics::Gdi::InvalidateRect(hwnd, ptr::null(), 1);
@@ -383,17 +534,57 @@ unsafe extern "system" fn richedit_subclass_proc(
                 SendMessageW(parent, WM_RICHEDIT_ZOOM_RESET, 0, 0);
                 return 0;
             }
+
+            let before_line = get_first_visible_line(hwnd);
+            let res = CallWindowProcW(prev_proc, hwnd, msg, wparam, lparam);
+            if get_first_visible_line(hwnd) != before_line {
+                PostMessageW(parent, WM_RICHEDIT_SCROLLED, 0, 0);
+            }
+            return res;
         }
         WM_MOUSEWHEEL => {
             let ctrl = (GetKeyState(VK_CONTROL as i32) as u16 & 0x8000) != 0;
+            let delta = get_wheel_delta_wparam(wparam) as i32;
             if ctrl {
-                let delta = get_wheel_delta_wparam(wparam);
                 if delta != 0 {
                     let dir = if delta > 0 { 1isize } else { -1isize };
                     SendMessageW(parent, WM_RICHEDIT_ZOOM, 0, dir);
                 }
                 return 0;
             }
+            if delta != 0 {
+                let (lines, remainder) = accumulate_wheel_lines(state.wheel_accum.get(), delta);
+                state.wheel_accum.set(remainder);
+                if lines != 0 {
+                    let before_line = get_first_visible_line(hwnd);
+                    let before_y = get_scroll_pos(hwnd).y;
+                    scroll_lines(hwnd, -lines);
+                    if get_first_visible_line(hwnd) != before_line
+                        || get_scroll_pos(hwnd).y != before_y
+                    {
+                        PostMessageW(parent, WM_RICHEDIT_SCROLLED, 0, 0);
+                    }
+                }
+            }
+            return 0;
+        }
+        WM_MOUSEMOVE => {
+            if (wparam & MK_LBUTTON_FLAG) != 0 {
+                let before_line = get_first_visible_line(hwnd);
+                let res = CallWindowProcW(prev_proc, hwnd, msg, wparam, lparam);
+                if get_first_visible_line(hwnd) != before_line {
+                    PostMessageW(parent, WM_RICHEDIT_SCROLLED, 0, 0);
+                }
+                return res;
+            }
+        }
+        WM_VSCROLL => {
+            let before_line = get_first_visible_line(hwnd);
+            let res = CallWindowProcW(prev_proc, hwnd, msg, wparam, lparam);
+            if get_first_visible_line(hwnd) != before_line {
+                PostMessageW(parent, WM_RICHEDIT_SCROLLED, 0, 0);
+            }
+            return res;
         }
         WM_RBUTTONUP => {
             SendMessageW(parent, WM_RICHEDIT_CONTEXT_MENU, 0, lparam);
@@ -419,5 +610,21 @@ mod tests {
         assert_eq!(size_of::<CharFormatW>(), 92);
         assert_eq!(size_of::<CharFormat2W>(), 116);
         assert_eq!(size_of::<CharRange>(), 8);
+    }
+
+    #[test]
+    fn wheel_accumulator_handles_mouse_and_touchpad_deltas() {
+        // Standard 120-unit mouse detent scrolls 3 lines with zero remainder.
+        assert_eq!(accumulate_wheel_lines(0, -120), (-3, 0));
+        assert_eq!(accumulate_wheel_lines(0, 120), (3, 0));
+
+        // Sub-detent precision touchpad deltas accumulate until threshold (40).
+        let (l1, r1) = accumulate_wheel_lines(0, -25);
+        assert_eq!((l1, r1), (0, -25));
+        let (l2, r2) = accumulate_wheel_lines(r1, -25);
+        assert_eq!((l2, r2), (-1, -10));
+
+        // Direction reversal discards stale remainder immediately.
+        assert_eq!(accumulate_wheel_lines(r2, 40), (1, 0));
     }
 }
